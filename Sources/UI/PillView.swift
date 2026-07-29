@@ -1,0 +1,171 @@
+import SwiftUI
+
+/// The floating capsule. Compact while listening in silence, grows to the right as words
+/// arrive, collapses to a checkmark when the text lands.
+struct PillView: View {
+    @ObservedObject var engine: DictationEngine
+
+    var body: some View {
+        HStack(spacing: 9) {
+            leading
+            if let text = displayText {
+                transcriptText(text)
+                    .transition(.opacity.combined(with: .move(edge: .trailing)))
+            }
+            if engine.mode == .toggle, engine.isActive {
+                Text(HotkeyHint.current)
+                    .font(Design.metaFont)
+                    .foregroundStyle(.white.opacity(0.42))
+                    .transition(.opacity)
+            }
+        }
+        .padding(.horizontal, Design.pillPadding)
+        .frame(height: Design.pillHeight)
+        .background {
+            ZStack {
+                Rectangle().fill(.ultraThinMaterial)
+                // Guarantees legible contrast over bright wallpapers/windows.
+                Rectangle().fill(Color.black.opacity(0.32))
+            }
+        }
+        .clipShape(Capsule(style: .continuous))
+        .overlay {
+            Capsule(style: .continuous)
+                .strokeBorder(Color.white.opacity(0.11), lineWidth: 0.8)
+        }
+        .shadow(color: .black.opacity(0.42), radius: 16, y: 6)
+        .animation(Design.grow, value: displayText ?? "")
+        .animation(Design.snap, value: engine.phase)
+    }
+
+    // MARK: - Leading glyph / waveform
+
+    @ViewBuilder private var leading: some View {
+        switch engine.phase {
+        case .done:
+            Image(systemName: "checkmark")
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(Design.good)
+                .transition(.scale(scale: 0.4).combined(with: .opacity))
+        case .failed:
+            Image(systemName: "exclamationmark.circle.fill")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Design.bad)
+                .transition(.scale(scale: 0.4).combined(with: .opacity))
+        case .finalizing:
+            Waveform(levels: engine.levels, state: .settling)
+        case .listening:
+            Waveform(levels: engine.levels, state: .live)
+        case .connecting, .idle:
+            Waveform(levels: engine.levels, state: .waking)
+        }
+    }
+
+    // MARK: - Text
+
+    /// `nil` means "stay compact".
+    private var displayText: String? {
+        switch engine.phase {
+        case .done, .failed:
+            return engine.message
+        case .connecting, .listening, .finalizing:
+            let text = engine.transcript
+            return text.isEmpty ? nil : text
+        case .idle:
+            return nil
+        }
+    }
+
+    @ViewBuilder private func transcriptText(_ text: String) -> some View {
+        switch engine.phase {
+        case .done:
+            Text(text)
+                .font(Design.statusFont)
+                .foregroundStyle(Design.good.opacity(0.95))
+        case .failed:
+            Text(text)
+                .font(Design.statusFont)
+                .foregroundStyle(.white.opacity(0.9))
+        default:
+            // Confirmed tokens at full strength, the still-changing tail dimmed: the pill
+            // shows you what the model has actually committed to.
+            (Text(engine.finalText).foregroundColor(.white.opacity(0.95))
+                + Text(engine.partialText).foregroundColor(.white.opacity(0.5)))
+                .font(Design.bodyFont)
+                .lineLimit(1)
+                // Keeps the newest words visible as the sentence outgrows the pill.
+                .truncationMode(.head)
+                .frame(maxWidth: Design.textMaxWidth, alignment: .leading)
+        }
+    }
+}
+
+// MARK: - Waveform
+
+struct Waveform: View {
+    enum State {
+        case waking
+        case live
+        case settling
+    }
+
+    let levels: [CGFloat]
+    let state: State
+
+    var body: some View {
+        Group {
+            switch state {
+            case .live:
+                bars(levels, tint: AnyShapeStyle(Design.liveGradient))
+                    .animation(Design.bars, value: levels)
+            case .settling:
+                bars(levels, tint: AnyShapeStyle(Design.warm.opacity(0.55)))
+                    .animation(Design.bars, value: levels)
+            case .waking:
+                // A slow breathing sine while the socket opens: alive, but clearly not yet
+                // reacting to the room.
+                TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
+                    let t = context.date.timeIntervalSinceReferenceDate
+                    bars(Self.idleLevels(at: t), tint: AnyShapeStyle(Design.calm.opacity(0.55)))
+                }
+            }
+        }
+        .frame(width: Design.waveformWidth, height: Design.barMaxHeight)
+    }
+
+    private func bars(_ values: [CGFloat], tint: AnyShapeStyle) -> some View {
+        // Gradient painted once across the whole waveform and masked by the bars, so the
+        // colour ramp belongs to the shape rather than to each bar.
+        Rectangle()
+            .fill(tint)
+            .frame(width: Design.waveformWidth, height: Design.barMaxHeight)
+            .mask {
+                HStack(alignment: .center, spacing: Design.barGap) {
+                    ForEach(values.indices, id: \.self) { index in
+                        Capsule()
+                            .frame(width: Design.barWidth, height: height(values[index]))
+                            // Older samples fade: motion cue for "this scrolls".
+                            .opacity(0.30 + 0.70 * Double(index) / Double(max(values.count - 1, 1)))
+                    }
+                }
+                .frame(width: Design.waveformWidth, height: Design.barMaxHeight)
+            }
+    }
+
+    private func height(_ level: CGFloat) -> CGFloat {
+        Design.barWidth + max(0, min(1, level)) * (Design.barMaxHeight - Design.barWidth)
+    }
+
+    private static func idleLevels(at time: TimeInterval) -> [CGFloat] {
+        (0..<Design.barCount).map { i in
+            0.10 + 0.09 * CGFloat(sin(time * 2.6 + Double(i) * 0.52) * 0.5 + 0.5)
+        }
+    }
+}
+
+/// Shown inside the pill in hands-free mode so the way out is always visible.
+enum HotkeyHint {
+    @MainActor static var current: String {
+        "\(ConfigStore.shared.config.hotkey.display) 结束"
+    }
+}

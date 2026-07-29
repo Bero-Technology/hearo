@@ -1,0 +1,251 @@
+import AppKit
+import SwiftUI
+
+/// The state machine behind one dictation session.
+///
+/// Order of operations on hotkey-down is deliberate: the mic starts *first* and the socket
+/// connects in parallel, with early audio buffered in SonioxClient. Perceived latency is
+/// therefore mic-start (~10ms), not connect (~250ms).
+@MainActor
+final class DictationEngine: ObservableObject {
+    enum Phase: Equatable {
+        case idle
+        case connecting
+        case listening
+        case finalizing
+        case done
+        case failed
+    }
+
+    enum Mode: Equatable {
+        /// Hold the hotkey, talk, release to insert.
+        case hold
+        /// Tapped the hotkey — keep going hands-free until the next tap.
+        case toggle
+    }
+
+    @Published private(set) var phase: Phase = .idle
+    @Published private(set) var mode: Mode = .hold
+    @Published private(set) var levels = [CGFloat](repeating: 0, count: Design.barCount)
+    @Published private(set) var finalText = ""
+    @Published private(set) var partialText = ""
+    /// Short status shown in the pill for `.done` / `.failed`.
+    @Published private(set) var message = ""
+
+    var isActive: Bool { phase == .connecting || phase == .listening }
+    var transcript: String { finalText + partialText }
+
+    private let capture = AudioCapture()
+    private var client: SonioxClient?
+    private var startedAt: Date?
+    private var targetApp: String?
+    private var finalizeTimeout: DispatchWorkItem?
+    private var autoHide: DispatchWorkItem?
+
+    // MARK: - Setup
+
+    func prepare() {
+        capture.requestPermission { [weak self] granted in
+            guard let self else { return }
+            L("microphone permission: \(granted)")
+            if granted { self.capture.prewarm() }
+        }
+        capture.onLevel = { [weak self] level in
+            DispatchQueue.main.async { self?.push(level: CGFloat(level)) }
+        }
+        capture.onPCM = { [weak self] data in
+            self?.client?.send(data)
+        }
+    }
+
+    // MARK: - Session control
+
+    func begin(mode: Mode) {
+        guard phase == .idle || phase == .done || phase == .failed else { return }
+        cancelPendingWork()
+
+        let config = ConfigStore.shared.config
+        guard !config.sonioxApiKey.isEmpty else {
+            fail("先在设置里填 Soniox API Key")
+            NotificationCenter.default.post(name: .quillOpenSettings, object: nil)
+            return
+        }
+        guard capture.hasPermission else {
+            fail("需要麦克风权限")
+            capture.requestPermission { _ in }
+            return
+        }
+
+        self.mode = mode
+        finalText = ""
+        partialText = ""
+        message = ""
+        levels = [CGFloat](repeating: 0, count: Design.barCount)
+        startedAt = Date()
+        targetApp = NSWorkspace.shared.frontmostApplication?.localizedName
+        phase = .connecting
+
+        let client = SonioxClient()
+        client.onUpdate = { [weak self] update in self?.handle(update) }
+        self.client = client
+
+        do {
+            try capture.start()
+        } catch {
+            L("mic start failed: \(error.localizedDescription)")
+            self.client = nil
+            fail("麦克风启动失败")
+            return
+        }
+
+        client.connect(
+            apiKey: config.sonioxApiKey,
+            model: config.model,
+            languages: config.languageHints,
+            endpointDetection: config.endpointDetection
+        )
+    }
+
+    func switchToToggleMode() {
+        guard isActive else { return }
+        mode = .toggle
+    }
+
+    /// Stop listening and (unless discarding) insert + record the transcript.
+    func end(discard: Bool = false) {
+        guard isActive else { return }
+        capture.stop()
+
+        if discard {
+            client?.cancel()
+            client = nil
+            reset()
+            return
+        }
+
+        phase = .finalizing
+        client?.finish()
+        // Soniox normally answers `finished` ~150ms after EOS. Never hang on it.
+        let work = DispatchWorkItem { [weak self] in
+            L("finalize timed out — using what we have")
+            self?.complete(with: self?.transcript ?? "")
+        }
+        finalizeTimeout = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5, execute: work)
+    }
+
+    // MARK: - Client updates
+
+    private func handle(_ update: SonioxClient.Update) {
+        switch update {
+        case .opened:
+            if phase == .connecting { phase = .listening }
+        case .text(let final, let partial):
+            if phase == .connecting { phase = .listening }
+            finalText = final
+            partialText = partial
+        case .finished(let final):
+            complete(with: final)
+        case .failure(let reason):
+            guard phase != .done else { return }
+            capture.stop()
+            client = nil
+            // A socket failure after the user already spoke shouldn't throw the words away.
+            let salvaged = transcript.trimmed
+            if !salvaged.isEmpty {
+                complete(with: salvaged)
+            } else {
+                fail(reason)
+            }
+        }
+    }
+
+    private func complete(with raw: String) {
+        guard phase == .finalizing || phase == .listening || phase == .connecting else { return }
+        cancelPendingWork()
+        capture.stop()
+        client = nil
+
+        let text = raw.trimmed
+        guard !text.isEmpty else {
+            fail("没听到内容")
+            return
+        }
+
+        let config = ConfigStore.shared.config
+        var pasted = false
+        if config.autoInsert {
+            pasted = TextInjector.insert(text) == .pasted
+        } else {
+            let pasteboard = NSPasteboard.general
+            pasteboard.clearContents()
+            pasteboard.setString(text, forType: .string)
+        }
+
+        HistoryStore.shared.add(HistoryEntry(
+            date: startedAt ?? Date(),
+            durationMs: Int((Date().timeIntervalSince(startedAt ?? Date())) * 1000),
+            text: text,
+            app: targetApp,
+            inserted: pasted
+        ))
+
+        L("session done: \(text.count) chars in \(Int(Date().timeIntervalSince(startedAt ?? Date()) * 1000))ms, pasted=\(pasted)")
+        finalText = text
+        partialText = ""
+        message = pasted ? "已插入" : "已复制，⌘V 粘贴"
+        phase = .done
+        scheduleHide(after: pasted ? 0.9 : 2.2)
+    }
+
+    private func fail(_ reason: String) {
+        L("session failed: \(reason)")
+        cancelPendingWork()
+        capture.stop()
+        client = nil
+        message = reason
+        phase = .failed
+        scheduleHide(after: 2.4)
+    }
+
+    private func reset() {
+        cancelPendingWork()
+        phase = .idle
+        mode = .hold
+        message = ""
+        finalText = ""
+        partialText = ""
+        levels = [CGFloat](repeating: 0, count: Design.barCount)
+    }
+
+    private func scheduleHide(after delay: TimeInterval) {
+        let work = DispatchWorkItem { [weak self] in self?.reset() }
+        autoHide = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    private func cancelPendingWork() {
+        finalizeTimeout?.cancel()
+        finalizeTimeout = nil
+        autoHide?.cancel()
+        autoHide = nil
+    }
+
+    private func push(level: CGFloat) {
+        guard isActive else { return }
+        var next = levels
+        next.removeFirst()
+        next.append(level)
+        levels = next
+    }
+}
+
+extension Notification.Name {
+    static let quillOpenSettings = Notification.Name("quill.openSettings")
+}
+
+extension String {
+    var trimmed: String {
+        trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}

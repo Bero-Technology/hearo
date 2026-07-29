@@ -1,0 +1,111 @@
+import AppKit
+import Combine
+import SwiftUI
+
+/// Hosts the pill in a borderless, non-activating panel.
+///
+/// The panel is a fixed size that is deliberately larger than the pill: the capsule grows and
+/// shrinks *inside* it, so SwiftUI owns every animation and the window frame never moves.
+/// That is what keeps the growth buttery instead of stair-stepping through NSWindow resizes.
+/// It also ignores mouse events entirely, so a HUD sitting over your editor can never
+/// swallow a click or steal focus.
+@MainActor
+final class PillController {
+    static let shared = PillController()
+
+    private var panel: NSPanel?
+    private var hideWork: DispatchWorkItem?
+    private var phaseSubscription: AnyCancellable?
+
+    private let panelSize = NSSize(
+        width: 640 + Design.panelInset * 2,
+        height: Design.pillHeight + Design.panelInset * 2
+    )
+
+    private init() {}
+
+    func attach(_ engine: DictationEngine) {
+        build(for: engine)
+        phaseSubscription = engine.$phase
+            .removeDuplicates()
+            .sink { [weak self] phase in
+                if phase == .idle { self?.scheduleHide() } else { self?.show() }
+            }
+    }
+
+    private func build(for engine: DictationEngine) {
+        let panel = NSPanel(
+            contentRect: NSRect(origin: .zero, size: panelSize),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.isFloatingPanel = true
+        panel.level = .statusBar
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.hasShadow = false // drawn in SwiftUI so it follows the capsule, not the window
+        panel.ignoresMouseEvents = true
+        panel.hidesOnDeactivate = false
+        panel.animationBehavior = .none
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .stationary]
+        // The HUD is a dark object regardless of the user's theme.
+        panel.appearance = NSAppearance(named: .vibrantDark)
+
+        let host = NSHostingView(rootView: PillContainer(engine: engine))
+        host.frame = NSRect(origin: .zero, size: panelSize)
+        panel.contentView = host
+        self.panel = panel
+    }
+
+    private func show() {
+        hideWork?.cancel()
+        hideWork = nil
+        guard let panel else { return }
+        reposition(panel)
+        if !panel.isVisible {
+            panel.orderFrontRegardless()
+        }
+    }
+
+    /// Keep the window around briefly so SwiftUI can play the removal transition.
+    private func scheduleHide() {
+        hideWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.panel?.orderOut(nil) }
+        hideWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: work)
+    }
+
+    /// Bottom-centre of whichever screen the pointer is on — that is the screen you are
+    /// working on, which is not always the one holding the frontmost window.
+    private func reposition(_ panel: NSPanel) {
+        let mouse = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) }
+            ?? NSScreen.main
+            ?? NSScreen.screens.first
+        guard let frame = screen?.visibleFrame else { return }
+        let origin = NSPoint(
+            x: frame.midX - panelSize.width / 2,
+            y: frame.minY + Design.panelBottomMargin - Design.panelInset
+        )
+        panel.setFrame(NSRect(origin: origin, size: panelSize), display: false)
+    }
+}
+
+private struct PillContainer: View {
+    @ObservedObject var engine: DictationEngine
+
+    var body: some View {
+        ZStack {
+            if engine.phase != .idle {
+                PillView(engine: engine)
+                    .transition(.asymmetric(
+                        insertion: .scale(scale: 0.86, anchor: .bottom).combined(with: .opacity),
+                        removal: .scale(scale: 0.94, anchor: .bottom).combined(with: .opacity)
+                    ))
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .animation(Design.grow, value: engine.phase == .idle)
+    }
+}
