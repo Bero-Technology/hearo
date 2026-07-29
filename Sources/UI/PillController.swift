@@ -83,10 +83,13 @@ final class PillController {
         let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) }
             ?? NSScreen.main
             ?? NSScreen.screens.first
-        guard let frame = screen?.visibleFrame else { return }
+        guard let screen else { return }
+        // Centred on the physical screen, not on visibleFrame: a side Dock shrinks the visible
+        // area and would push the HUD visibly off-centre. Vertically we do respect
+        // visibleFrame, so a bottom Dock pushes the pill up instead of hiding under it.
         let origin = NSPoint(
-            x: frame.midX - panelSize.width / 2,
-            y: frame.minY + Design.panelBottomMargin - Design.panelInset
+            x: screen.frame.midX - panelSize.width / 2,
+            y: screen.visibleFrame.minY + Design.panelBottomMargin - Design.panelInset
         )
         panel.setFrame(NSRect(origin: origin, size: panelSize), display: false)
     }
