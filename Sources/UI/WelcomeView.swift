@@ -81,7 +81,7 @@ struct WelcomeView: View {
                 checkStatus
                 Link("在 console.soniox.com 建一把 Key →", destination: URL(string: "https://console.soniox.com")!)
                     .font(Design.metaFont)
-                Text("Key 存进你的登录钥匙串，不写进任何配置文件。也可以在设置里改成指向你自己的 token 端点，那样本机一把长期 Key 都不用存。")
+                Text("Key 存进\(SecretStore.backendDescription)。也可以在设置里改成指向你自己的 token 端点，那样本机一把长期 Key 都不用存。")
                     .font(Design.metaFont)
                     .foregroundStyle(.tertiary)
                     .fixedSize(horizontal: false, vertical: true)

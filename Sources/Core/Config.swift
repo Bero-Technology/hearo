@@ -75,8 +75,13 @@ struct AppConfig: Codable, Equatable {
     var endpointDetection = true
     var launchAtLogin = false
 
-    /// Names, jargon and product words you say often — sent to Soniox as `context.terms`.
+    /// Legacy plain list, migrated into VocabularyStore on first launch and then left empty.
     var vocabulary: [String] = []
+    /// Read the focused window through the Accessibility API and hint Soniox with the names
+    /// visible there. Off by default: those words leave the machine.
+    var useScreenContext = false
+    /// Watch the field after pasting and learn from words you fix by hand.
+    var learnFromEdits = true
     /// Free-form background, sent as `context.text`. Weaker than terms, good for "what am I
     /// usually talking about".
     var contextNotes = ""
@@ -100,6 +105,8 @@ struct AppConfig: Codable, Equatable {
         vocabulary = try c.decodeIfPresent([String].self, forKey: .vocabulary) ?? d.vocabulary
         contextNotes = try c.decodeIfPresent(String.self, forKey: .contextNotes) ?? d.contextNotes
         corrections = try c.decodeIfPresent([Correction].self, forKey: .corrections) ?? d.corrections
+        useScreenContext = try c.decodeIfPresent(Bool.self, forKey: .useScreenContext) ?? d.useScreenContext
+        learnFromEdits = try c.decodeIfPresent(Bool.self, forKey: .learnFromEdits) ?? d.learnFromEdits
     }
 }
 
@@ -139,13 +146,9 @@ final class ConfigStore: ObservableObject {
         } else {
             config = AppConfig()
         }
-        // Not a single keychain call on the launch path.
-        //
-        // SecItemCopyMatching blocks until macOS's approval dialog is dismissed, and for an
-        // app without a stable Developer ID signature that dialog shows up whenever the
-        // binary's code identity changes — i.e. after every rebuild, and after securityd's
-        // cached authorisation expires. Doing it synchronously in init() froze startup solid:
-        // no menu bar, no hotkey, until someone noticed the dialog.
+        // Still not on the launch path, even with the file backend: SecretStore may fall back
+        // to a keychain read for a legacy key, and that can block on an approval dialog.
+        L("secret backend: \(SecretStore.backendDescription)")
         apiKey = ProcessInfo.processInfo.environment["SONIOX_API_KEY"] ?? ""
         if apiKey.isEmpty {
             loadKeyInBackground()
@@ -157,7 +160,7 @@ final class ConfigStore: ObservableObject {
     private func loadKeyInBackground() {
         DispatchQueue.global(qos: .userInitiated).async {
             var adopted = false
-            var key = Keychain.read(Keychain.sonioxAccount) ?? ""
+            var key = SecretStore.read() ?? ""
             if key.isEmpty, let inherited = Self.adoptExistingKey() {
                 key = inherited
                 adopted = true
@@ -178,7 +181,7 @@ final class ConfigStore: ObservableObject {
 
     private func persist(_ key: String) {
         DispatchQueue.global(qos: .utility).async {
-            Keychain.write(key, to: Keychain.sonioxAccount)
+            SecretStore.write(key)
         }
     }
 
@@ -210,11 +213,7 @@ final class ConfigStore: ObservableObject {
     ///   1. the keychain item of a previous release, if the app has been renamed
     ///   2. a `sonioxApiKey` left in an older build's plaintext config.json (scrubbed after)
     nonisolated private static func adoptExistingKey() -> String? {
-        for service in AppInfo.previousBundleIDs {
-            guard let key = Keychain.read(Keychain.sonioxAccount, service: service), !key.isEmpty else { continue }
-            L("adopted the API key from the \(service) keychain item")
-            return key
-        }
+        if let inherited = SecretStore.adoptLegacy() { return inherited }
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         for name in AppInfo.previousNames + [AppInfo.name] {
             let legacy = support.appendingPathComponent(name).appendingPathComponent("config.json")

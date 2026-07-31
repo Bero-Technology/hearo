@@ -108,9 +108,25 @@ final class DictationEngine: ObservableObject {
             model: config.model,
             languages: config.languageHints,
             endpointDetection: config.endpointDetection,
-            terms: Vocabulary.terms(for: config),
+            terms: Vocabulary.terms(
+                corrections: config.corrections,
+                vocabulary: VocabularyStore.shared.activeTerms
+            ),
             contextText: config.contextNotes
         )
+        VocabularyStore.shared.recordUse(of: request.terms)
+
+        // Read the window you are dictating into, in parallel with the TLS handshake. The
+        // harvest takes ~10ms and the socket takes ~250ms, so these terms land in the config
+        // frame; if they are ever late, they are dropped rather than delaying anything.
+        if config.useScreenContext, ScreenContext.isAvailable {
+            DispatchQueue.global(qos: .userInitiated).async {
+                let onScreen = ScreenContext.terms(limit: 40)
+                guard !onScreen.isEmpty else { return }
+                L("screen context: \(onScreen.count) terms")
+                client.supplementTerms(onScreen)
+            }
+        }
 
         // Fast path: key already in memory and no endpoint to ask — connect in this same tick.
         if store.credentialReady, config.tokenEndpoint.trimmed.isEmpty {
@@ -209,6 +225,8 @@ final class DictationEngine: ObservableObject {
         var pasted = false
         if config.autoInsert {
             pasted = TextInjector.insert(text) == .pasted
+            // Watch what you fix in the next few seconds — that is the training signal.
+            if pasted, config.learnFromEdits { EditWatcher.shared.watch(inserted: text) }
         } else {
             let pasteboard = NSPasteboard.general
             pasteboard.clearContents()
@@ -275,6 +293,7 @@ final class DictationEngine: ObservableObject {
 
 extension Notification.Name {
     static let hearoOpenSettings = Notification.Name("hearo.openSettings")
+    static let hearoOpenVocabulary = Notification.Name("hearo.openVocabulary")
 }
 
 extension String {

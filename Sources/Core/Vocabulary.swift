@@ -26,16 +26,19 @@ enum Vocabulary {
     static let contextTextLimit = 4_000
 
     /// Everything worth telling Soniox before it starts decoding.
-    static func terms(for config: AppConfig) -> [String] {
+    ///
+    /// Takes the word list as an argument rather than reaching for the store: this decides what
+    /// gets sent off the machine, so it should be a pure function you can test.
+    nonisolated static func terms(corrections: [Correction], vocabulary: [String]) -> [String] {
         var seen = Set<String>()
         var result: [String] = []
         // Correction targets first: those are the words demonstrably being misheard.
-        for correction in config.corrections {
+        for correction in corrections {
             let target = correction.to.trimmed
             guard !target.isEmpty, seen.insert(target.lowercased()).inserted else { continue }
             result.append(target)
         }
-        for term in config.vocabulary {
+        for term in vocabulary {
             let clean = term.trimmed
             guard !clean.isEmpty, seen.insert(clean.lowercased()).inserted else { continue }
             result.append(clean)

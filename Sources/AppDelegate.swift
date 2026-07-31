@@ -9,6 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var historyWindow: NSWindow?
     private var settingsWindow: NSWindow?
     private var welcomeWindow: NSWindow?
+    private var vocabularyWindow: NSWindow?
     private var subscriptions: Set<AnyCancellable> = []
     private var signalSources: [DispatchSourceSignal] = []
 
@@ -41,6 +42,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         NotificationCenter.default.publisher(for: .hearoOpenSettings)
             .sink { [weak self] _ in self?.openSettings() }
+            .store(in: &subscriptions)
+
+        NotificationCenter.default.publisher(for: .hearoOpenVocabulary)
+            .sink { [weak self] _ in self?.openVocabulary() }
             .store(in: &subscriptions)
 
         LoginItem.set(enabled: ConfigStore.shared.config.launchAtLogin)
@@ -162,6 +167,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         menu.addItem(.separator())
         add(to: menu, title: "听写历史…", action: #selector(openHistory), key: "h", modifiers: [.command, .shift])
+        add(to: menu, title: "词汇表…", action: #selector(openVocabulary), key: "v", modifiers: [.command, .shift])
         add(to: menu, title: "设置…", action: #selector(openSettings), key: ",", modifiers: [.command])
         menu.addItem(.separator())
         add(to: menu, title: "关于 \(AppInfo.name)", action: #selector(showAbout))
@@ -189,6 +195,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             historyWindow = makeWindow(title: "听写历史", content: HistoryView(), size: NSSize(width: 640, height: 520))
         }
         present(historyWindow)
+    }
+
+    @objc func openVocabulary() {
+        if vocabularyWindow == nil {
+            vocabularyWindow = makeWindow(
+                title: "词汇表", content: VocabularyView(), size: NSSize(width: 640, height: 560)
+            )
+        }
+        present(vocabularyWindow)
     }
 
     @objc func openSettings() {

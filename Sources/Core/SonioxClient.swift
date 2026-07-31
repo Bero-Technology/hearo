@@ -28,7 +28,8 @@ final class SonioxClient: NSObject, URLSessionWebSocketDelegate {
 
     private var session: URLSession?
     private var task: URLSessionWebSocketTask?
-    private var configFrame: String = ""
+    private var payload: [String: Any] = [:]
+    private var pendingTerms: [String] = []
 
     private var isOpen = false
     private var isDone = false
@@ -72,14 +73,9 @@ final class SonioxClient: NSObject, URLSessionWebSocketDelegate {
         let notes = request.contextText.trimmed
         if !notes.isEmpty { context["text"] = String(notes.prefix(Vocabulary.contextTextLimit)) }
         if !context.isEmpty { payload["context"] = context }
-        let json = (try? JSONSerialization.data(withJSONObject: payload)).flatMap { String(data: $0, encoding: .utf8) }
-
         queue.async {
-            guard let json else {
-                self.emit(.failure("配置序列化失败"))
-                return
-            }
-            self.configFrame = json
+            self.payload = payload
+            self.pendingTerms = request.terms
             let configuration = URLSessionConfiguration.ephemeral
             configuration.timeoutIntervalForRequest = 15
             configuration.waitsForConnectivity = false
@@ -92,6 +88,18 @@ final class SonioxClient: NSObject, URLSessionWebSocketDelegate {
             self.task = task
             task.resume()
             self.receiveNext()
+        }
+    }
+
+    /// Adds terms after connect() but before the socket opens.
+    ///
+    /// Reading the screen takes ~10ms and the TLS handshake takes ~250ms, so screen-derived
+    /// terms can be gathered *after* we start connecting and still make the config frame.
+    /// Arriving late is harmless: they are simply dropped for that session.
+    func supplementTerms(_ extra: [String]) {
+        queue.async {
+            guard !self.isDone, !self.isOpen, !extra.isEmpty else { return }
+            self.pendingTerms.append(contentsOf: extra)
         }
     }
 
@@ -143,8 +151,22 @@ final class SonioxClient: NSObject, URLSessionWebSocketDelegate {
     ) {
         guard !isDone, let task else { return }
         isOpen = true
-        L("soniox socket open (flushing \(pendingBytes) buffered bytes)")
-        task.send(.string(configFrame)) { if let e = $0 { L("config send failed: \(e.localizedDescription)") } }
+        L("soniox socket open (flushing \(pendingBytes) buffered bytes, \(pendingTerms.count) terms)")
+        var payload = self.payload
+        if !pendingTerms.isEmpty {
+            var context = payload["context"] as? [String: Any] ?? [:]
+            // De-duplicate case-insensitively; Soniox charges context against a token budget.
+            var seen = Set<String>()
+            context["terms"] = pendingTerms.filter { seen.insert($0.lowercased()).inserted }
+            payload["context"] = context
+        }
+        guard let data = try? JSONSerialization.data(withJSONObject: payload),
+              let frame = String(data: data, encoding: .utf8) else {
+            emit(.failure("配置序列化失败"))
+            teardown()
+            return
+        }
+        task.send(.string(frame)) { if let e = $0 { L("config send failed: \(e.localizedDescription)") } }
         for chunk in pending {
             task.send(.data(chunk)) { _ in }
         }

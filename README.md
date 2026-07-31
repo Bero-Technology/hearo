@@ -10,6 +10,7 @@ Mac 上按住一个键说话，松手，文字落在光标处。转写走 Soniox
 | 按住 `⌘\`` 说话，松手 | 转写插入当前光标处 |
 | 快速点一下 `⌘\`` | 免手持模式，一直听，再点一下结束 |
 | `⌘⇧H` | 听写历史 |
+| `⌘⇧V` | 词汇表 |
 | `⌘,` | 设置 |
 
 ---
@@ -69,14 +70,26 @@ CODESIGN_IDENTITY="你的证书名" ./build.sh --install
 
 优先级：
 
-1. **`SONIOX_API_KEY` 环境变量** —— 开发时最省事，完全绕开钥匙串。
-2. **登录钥匙串** —— 正常用户走这条。service 名是 bundle ID，配置文件里不留密钥。
+1. **`SONIOX_API_KEY` 环境变量** —— 开发时最省事。
+2. **本地存储**，后端按签名自动选（下面细说）。
 3. **自建 token 端点**（设置里填 URL）—— 填了就优先用它：每次听写前 POST 一次，
    拿一把短期 key，本机一把长期密钥都不用存。返回 `{"apiKey": "…"}` 即可。
 
-> **开发时建议用环境变量。** 钥匙串条目的访问控制绑定在代码签名哈希上，ad-hoc 签名每次
-> 重编译哈希就变，于是 macOS 会弹一次授权框。App 不会因此卡住（钥匙串读取全在后台线程，
-> 见下），但在你点「允许」之前那次听写连不上。普通用户不重编译，所以碰不到这个问题。
+### 为什么不是无脑用钥匙串
+
+钥匙串条目的访问控制绑定在**代码签名身份**上。ad-hoc 签名（`codesign -s -`，本项目默认）
+没有证书，身份就是代码哈希 —— 每编译一次就变一次。于是 macOS 把每个构建都当陌生人，弹授权框，
+而 `SecItemCopyMatching` 会**一直阻塞到那个框被回答**。这台机器上实测过：重编译后的 app
+卡死在 `ClientSession::decrypt` 里出不来，听写全程静默失效。
+
+所以后端是自适应的：
+
+| 签名 | 后端 | 理由 |
+| --- | --- | --- |
+| 真实证书（Developer ID 或免费自签名） | 登录钥匙串 | ACL 扛得住重编译，永不弹框 |
+| ad-hoc | `credentials.json`（0600） | 绝不会卡在一个没人看得见的对话框上 |
+
+用 `CODESIGN_IDENTITY=... ./build.sh` 签过之后会自动切到钥匙串，不用改配置。
 
 ## 准确度：让它记住你的词
 
@@ -101,6 +114,25 @@ Soniox 本身很准，但你天天挂在嘴边的人名、产品名、变量名�
 
 还有个可选的「背景说明」，作为 `context.text` 发送，比词汇表弱，用来做上下文消歧。
 Soniox 的 context 上限 8000 token，词汇表在 400 条处截断。
+
+### 词汇表不用你自己维护
+
+手动列表会腐烂 —— 你需要的词恰恰是你想不起来去输入的那些。三个自动来源（`⌘⇧V` 打开词汇表）：
+
+**从你改过的词里学（默认开）。** 插入之后 Hearo 会盯着那个输入框 6 秒。你把某个词改掉，
+它就 diff 出 `听成的 → 你写的`，把正确写法加进词汇表，并把这一对作为修正规则放进待办队列。
+这是唯一一个**不需要你做任何额外动作就会持续变好**的机制 —— Wispr Flow 的
+[auto-add to dictionary](https://docs.wisprflow.ai/articles/4678293671-feature-context-awareness)
+做的是同一件事。判定刻意保守：只学等长的整词替换、只学出现在本次转写里的词、
+形状差太远的算改写不算听错，全部有测试覆盖。
+
+**读当前窗口（默认关）。** 按下热键的瞬间从辅助功能接口抓一遍焦点窗口的文字（实测 Chrome
+1155 字符 / 11ms），抽出人名和标识符，作为这次听写的 `context.terms`。屏幕上出现的名字就能
+转写对。Wispr Flow 是靠**每几秒截屏并上传图片**做这件事的；这里不截屏、不传图，
+只有抽出来的词随本次听写发给 Soniox。默认关，因为那些词确实离开了本机。
+
+**扫你自己的文件。** 指一个仓库或笔记文件夹，把反复出现的标识符和专有名词捞出来；
+也可以扫你自己的听写历史。结果进待办队列，一键全加。
 
 ## 脚本化
 
@@ -151,10 +183,12 @@ event tap，那要辅助功能权限，且每次重编译权限就掉。
 ## 布局
 
 ```
-Sources/Core/    AppInfo · Config · Keychain · Hotkey · AudioCapture
-                 SonioxClient · SonioxAuth · Vocabulary · TextInjector
-                 HistoryStore · DictationEngine（状态机）
-Sources/UI/      Design（设计 token）· PillView · PillController
+Sources/Core/    AppInfo · Config · SecretStore · Hotkey · AudioCapture
+                 SonioxClient · SonioxAuth · TextInjector · HistoryStore
+                 DictationEngine（状态机）
+                 —— 准确度：Vocabulary · VocabularyStore · Term · TermExtractor
+                              ScreenContext（读窗口）· EditWatcher（学修改）· Seeder（扫文件）
+Sources/UI/      Design（设计 token）· PillView · PillController · VocabularyView
                  WelcomeView（首次引导）· SettingsView · HistoryView · HotkeyRecorder
 Tools/           makeicon.swift（图标由代码生成）· selftest/
 ```

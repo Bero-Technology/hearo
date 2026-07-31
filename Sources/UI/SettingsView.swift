@@ -59,7 +59,7 @@ struct SettingsView: View {
                     }
                     .pickerStyle(.segmented)
                     .frame(maxWidth: 220)
-                    caption("Key 存在登录钥匙串里（服务名 \(AppInfo.bundleID)），不落配置文件。")
+                    caption("Key 存在\(SecretStore.backendDescription)。ad-hoc 签名的构建用文件，因为钥匙串的授权框会卡住读取；用 CODESIGN_IDENTITY 签过之后会自动切到钥匙串。")
                 }
 
                 section("自建 Token 端点（可选）") {
@@ -83,15 +83,15 @@ struct SettingsView: View {
                 }
 
                 section("词汇表") {
-                    TextEditor(text: Binding(
-                        get: { store.config.vocabulary.joined(separator: "\n") },
-                        set: { store.config.vocabulary = Vocabulary.parse($0) }
-                    ))
-                    .font(.system(size: 12, design: .monospaced))
-                    .frame(maxWidth: 380, minHeight: 96, maxHeight: 140)
-                    .padding(4)
-                    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
-                    caption("一行一个：人名、产品名、变量名、行话。听写前会作为 context 发给 Soniox，让它在解码时就往这些词上靠 —— 这是从源头修，不是事后改。已填 \(store.config.vocabulary.count)/\(Vocabulary.termLimit) 个。")
+                    HStack(spacing: 8) {
+                        Button("打开词汇表…") {
+                            NotificationCenter.default.post(name: .hearoOpenVocabulary, object: nil)
+                        }
+                        Text("\(VocabularyStore.shared.terms.count) 个词")
+                            .font(Design.metaFont)
+                            .foregroundStyle(.secondary)
+                    }
+                    caption("人名、产品名、变量名、行话。听写前作为 context 发给 Soniox，让它在解码时就往这些词上靠 —— 从源头修，不是事后改。可以从你自己的文件或听写历史里批量扫出来。")
                 }
 
                 section("常错修正") {
