@@ -81,10 +81,16 @@ else
   compile "$(uname -m)-apple-macos$MIN_MACOS" "$BIN"
 fi
 
-# Ad-hoc signature: the minimum for TCC (mic / Accessibility) to track the app at all.
-# A real Developer ID identity is what makes those grants survive an update — see README.
-codesign --force --sign - --identifier "$BUNDLE_ID" "$APP" >/dev/null 2>&1 || \
-  echo "warning: codesign failed; permissions may not stick"
+# Ad-hoc ("-") is the default and the minimum for TCC to track the app at all, but its
+# designated requirement is the code hash, so every rebuild looks like a different app and
+# mic / Accessibility grants reset. Set CODESIGN_IDENTITY to any real identity — a free
+# self-signed cert is enough — and those grants survive rebuilds. See README.
+IDENTITY="${CODESIGN_IDENTITY:--}"
+if codesign --force --sign "$IDENTITY" --identifier "$BUNDLE_ID" "$APP" >/dev/null 2>&1; then
+  [[ "$IDENTITY" != "-" ]] && echo "signed with: $IDENTITY"
+else
+  echo "warning: codesign failed with identity '$IDENTITY'; permissions may not stick"
+fi
 
 echo "built $APP  ($(lipo -archs "$BIN"))"
 "$BIN" --version

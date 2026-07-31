@@ -47,6 +47,16 @@ mv ~/Downloads/Hearo.app /Applications/
 权限记录（麦克风、辅助功能）和钥匙串 ACL 都认这个哈希。稳定的 Developer ID 签名才能让
 授权在版本更新之间保留下来。
 
+如果你经常改代码、烦透了每次重装都要重新授权：用一张**自签名的代码签名证书**就够了，
+不用花那 99 美元。钥匙串访问 → 证书助理 → 创建证书，类型选「代码签名」，然后：
+
+```bash
+CODESIGN_IDENTITY="你的证书名" ./build.sh --install
+```
+
+自签名证书给出的 designated requirement 是「bundle ID + 这张证书」，不含代码哈希，
+所以重编译之后权限还在。它不解决 Gatekeeper（别人下载仍然要 `xattr`），只解决你自己的授权反复掉。
+
 ## 权限
 
 - **麦克风** —— 必须，第一次启动会问。
