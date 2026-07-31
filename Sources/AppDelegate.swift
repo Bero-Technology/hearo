@@ -8,6 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem?
     private var historyWindow: NSWindow?
     private var settingsWindow: NSWindow?
+    private var welcomeWindow: NSWindow?
     private var subscriptions: Set<AnyCancellable> = []
     private var signalSources: [DispatchSourceSignal] = []
 
@@ -19,6 +20,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSSetUncaughtExceptionHandler { exception in
             L("UNCAUGHT: \(exception.name.rawValue) \(exception.reason ?? "")")
         }
+
+        // First, before anything that could conceivably block: an un-handled SIGUSR1 has the
+        // default disposition, which is to kill the process. Installing these last meant a
+        // scripted toggle arriving during a slow startup terminated the app instead.
+        installSignalHooks()
 
         engine.prepare()
         PillController.shared.attach(engine)
@@ -33,16 +39,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             .sink { [weak self] phase in self?.updateStatusIcon(for: phase) }
             .store(in: &subscriptions)
 
-        NotificationCenter.default.publisher(for: .quillOpenSettings)
+        NotificationCenter.default.publisher(for: .hearoOpenSettings)
             .sink { [weak self] _ in self?.openSettings() }
             .store(in: &subscriptions)
 
-        installSignalHooks()
         LoginItem.set(enabled: ConfigStore.shared.config.launchAtLogin)
 
-        if ConfigStore.shared.config.sonioxApiKey.isEmpty {
-            openSettings()
-        }
+        // Wait for the keychain to actually answer before deciding this is a first run,
+        // otherwise onboarding flashes up in front of people who are already set up.
+        ConfigStore.shared.$credentialReady
+            .filter { $0 }
+            .first()
+            .sink { _ in
+                if !ConfigStore.shared.isConfigured { self.openWelcome() }
+            }
+            .store(in: &subscriptions)
         L("\(AppInfo.name) \(AppInfo.version) ready · hotkey \(ConfigStore.shared.config.hotkey.display)")
     }
 
@@ -85,7 +96,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: - Scripting hook
 
-    /// `kill -USR1 $(pgrep -f MacOS/Quill)` toggles a hands-free session; `-USR2` discards one.
+    /// `kill -USR1 $(pgrep -x Hearo)` toggles a hands-free session; `-USR2` discards one.
     /// Lets Raycast / Keyboard Maestro / a shell script drive dictation, and makes the whole
     /// pipeline testable without a keyboard.
     private func installSignalHooks() {
@@ -181,10 +192,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc func openSettings() {
+        // Someone with no credential yet needs onboarding, not a preferences grid.
+        guard ConfigStore.shared.isConfigured else {
+            openWelcome()
+            return
+        }
         if settingsWindow == nil {
             settingsWindow = makeWindow(title: "设置", content: SettingsView(), size: NSSize(width: 520, height: 620))
         }
         present(settingsWindow)
+    }
+
+    @objc func openWelcome() {
+        if welcomeWindow == nil {
+            welcomeWindow = makeWindow(
+                title: "欢迎",
+                content: WelcomeView(onFinish: { [weak self] in self?.welcomeWindow?.close() }),
+                size: NSSize(width: 520, height: 600)
+            )
+            welcomeWindow?.styleMask.remove(.resizable)
+        }
+        present(welcomeWindow)
     }
 
     @objc private func showAbout() {

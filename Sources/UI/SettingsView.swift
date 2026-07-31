@@ -5,6 +5,7 @@ import SwiftUI
 struct SettingsView: View {
     @ObservedObject private var store = ConfigStore.shared
     @State private var hotkeyStatus: String = ""
+    @State private var keyCheck: WelcomeView.KeyCheck = .idle
     @State private var trusted = TextInjector.isTrusted
     @State private var micGranted = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
 
@@ -35,12 +36,20 @@ struct SettingsView: View {
                 }
 
                 section("Soniox") {
-                    SecureField("API Key", text: Binding(
-                        get: { store.config.sonioxApiKey },
-                        set: { store.config.sonioxApiKey = $0 }
-                    ))
-                    .textFieldStyle(.roundedBorder)
-                    .frame(maxWidth: 380)
+                    HStack(spacing: 8) {
+                        SecureField("API Key", text: $store.apiKey)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(maxWidth: 300)
+                        Button(action: verifyKey) {
+                            if keyCheck == .checking {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Text("验证")
+                            }
+                        }
+                        .disabled(store.apiKey.trimmed.isEmpty || keyCheck == .checking)
+                    }
+                    keyStatus
                     Picker("模型", selection: Binding(
                         get: { store.config.model },
                         set: { store.config.model = $0 }
@@ -50,9 +59,17 @@ struct SettingsView: View {
                     }
                     .pickerStyle(.segmented)
                     .frame(maxWidth: 220)
-                    caption(store.config.sonioxApiKey.isEmpty
-                        ? "没有 Key 就无法转写。可以直接用 audio_note 里的那把。"
-                        : "Key 存在 ~/Library/Application Support/\(AppInfo.name)/config.json（仅本人可读）。")
+                    caption("Key 存在登录钥匙串里（服务名 \(AppInfo.bundleID)），不落配置文件。")
+                }
+
+                section("自建 Token 端点（可选）") {
+                    TextField("https://…/api/soniox-token", text: Binding(
+                        get: { store.config.tokenEndpoint },
+                        set: { store.config.tokenEndpoint = $0 }
+                    ))
+                    .textFieldStyle(.roundedBorder)
+                    .frame(maxWidth: 380)
+                    caption("填了就优先用它：每次听写前 POST 一次，拿一把短期 Key，本机不存长期密钥。返回 `{\"apiKey\": \"…\"}` 即可 —— audio_note 的 /api/soniox-token 就是这个形状。")
                 }
 
                 section("语言") {
@@ -63,6 +80,57 @@ struct SettingsView: View {
                     }
                     .frame(maxWidth: 420, alignment: .leading)
                     caption("选中的语言可以在一句话里混说，Soniox 会自动切换。")
+                }
+
+                section("词汇表") {
+                    TextEditor(text: Binding(
+                        get: { store.config.vocabulary.joined(separator: "\n") },
+                        set: { store.config.vocabulary = Vocabulary.parse($0) }
+                    ))
+                    .font(.system(size: 12, design: .monospaced))
+                    .frame(maxWidth: 380, minHeight: 96, maxHeight: 140)
+                    .padding(4)
+                    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+                    caption("一行一个：人名、产品名、变量名、行话。听写前会作为 context 发给 Soniox，让它在解码时就往这些词上靠 —— 这是从源头修，不是事后改。已填 \(store.config.vocabulary.count)/\(Vocabulary.termLimit) 个。")
+                }
+
+                section("常错修正") {
+                    ForEach($store.config.corrections) { $correction in
+                        HStack(spacing: 6) {
+                            TextField("听成了", text: $correction.from)
+                                .textFieldStyle(.roundedBorder)
+                            Image(systemName: "arrow.right")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(.tertiary)
+                            TextField("应该是", text: $correction.to)
+                                .textFieldStyle(.roundedBorder)
+                            Button {
+                                store.config.corrections.removeAll { $0.id == correction.id }
+                            } label: {
+                                Image(systemName: "minus.circle")
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: 380)
+                    }
+                    Button("加一条") {
+                        store.config.corrections.append(Correction())
+                    }
+                    .controlSize(.small)
+                    caption("兜住漏网的那些。插入前直接替换，英文按整词匹配、中文按子串匹配，不区分大小写。右边那个词会自动进词汇表，所以 Soniox 会慢慢不再听错。")
+                }
+
+                section("背景说明（可选）") {
+                    TextEditor(text: Binding(
+                        get: { store.config.contextNotes },
+                        set: { store.config.contextNotes = $0 }
+                    ))
+                    .font(.system(size: 12))
+                    .frame(maxWidth: 380, minHeight: 60, maxHeight: 100)
+                    .padding(4)
+                    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+                    caption("一两句话说明你平时在聊什么，比如「在做 Mac 听写工具，常提 Soniox、Convex、Cloudflare Workers」。比词汇表弱，但能帮上下文消歧。")
                 }
 
                 section("行为") {
@@ -81,13 +149,13 @@ struct SettingsView: View {
                 }
 
                 section("权限") {
-                    permissionRow(
+                    PermissionRow(
                         granted: micGranted,
                         title: "麦克风",
                         detail: micGranted ? "已授权" : "未授权，无法录音",
                         onFix: openMicrophoneSettings
                     )
-                    permissionRow(
+                    PermissionRow(
                         granted: trusted,
                         title: "辅助功能",
                         detail: trusted ? "已授权，可以自动插入" : "未授权，转写只会复制到剪贴板",
@@ -168,20 +236,26 @@ struct SettingsView: View {
         .buttonStyle(.plain)
     }
 
-    private func permissionRow(
-        granted: Bool, title: String, detail: String, onFix: @escaping () -> Void
-    ) -> some View {
-        HStack(spacing: 9) {
-            Image(systemName: granted ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
-                .foregroundStyle(granted ? Design.good : Design.warm)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.system(size: 12.5, weight: .medium))
-                Text(detail).font(Design.metaFont).foregroundStyle(.secondary)
-            }
-            Spacer()
-            if !granted {
-                Button("打开设置", action: onFix)
-                    .controlSize(.small)
+    @ViewBuilder private var keyStatus: some View {
+        switch keyCheck {
+        case .idle, .checking:
+            EmptyView()
+        case .ok:
+            Label("这把 Key 可用", systemImage: "checkmark.circle.fill")
+                .font(Design.metaFont).foregroundStyle(Design.good)
+        case .failed(let reason):
+            Label(reason, systemImage: "exclamationmark.circle.fill")
+                .font(Design.metaFont).foregroundStyle(Design.bad)
+        }
+    }
+
+    private func verifyKey() {
+        let candidate = store.apiKey.trimmed
+        keyCheck = .checking
+        Task { @MainActor in
+            switch await SonioxAuth.validate(key: candidate) {
+            case .success: keyCheck = .ok
+            case .failure(let failure): keyCheck = .failed(failure.errorDescription ?? "验证失败")
             }
         }
     }

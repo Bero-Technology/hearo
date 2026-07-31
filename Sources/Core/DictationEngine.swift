@@ -37,6 +37,8 @@ final class DictationEngine: ObservableObject {
 
     private let capture = AudioCapture()
     private var client: SonioxClient?
+    /// Distinguishes "you said nothing" from "we never got a socket open".
+    private var everConnected = false
     private var startedAt: Date?
     private var targetApp: String?
     private var finalizeTimeout: DispatchWorkItem?
@@ -64,10 +66,12 @@ final class DictationEngine: ObservableObject {
         guard phase == .idle || phase == .done || phase == .failed else { return }
         cancelPendingWork()
 
-        let config = ConfigStore.shared.config
-        guard !config.sonioxApiKey.isEmpty else {
-            fail("先在设置里填 Soniox API Key")
-            NotificationCenter.default.post(name: .quillOpenSettings, object: nil)
+        let store = ConfigStore.shared
+        let config = store.config
+        // Only conclude "not configured" once the keychain has actually been consulted.
+        guard !store.credentialReady || store.isConfigured else {
+            fail("先配置 Soniox API Key")
+            NotificationCenter.default.post(name: .hearoOpenSettings, object: nil)
             return
         }
         guard capture.hasPermission else {
@@ -81,6 +85,7 @@ final class DictationEngine: ObservableObject {
         partialText = ""
         message = ""
         levels = [CGFloat](repeating: 0, count: Design.barCount)
+        everConnected = false
         startedAt = Date()
         targetApp = NSWorkspace.shared.frontmostApplication?.localizedName
         phase = .connecting
@@ -98,12 +103,37 @@ final class DictationEngine: ObservableObject {
             return
         }
 
-        client.connect(
-            apiKey: config.sonioxApiKey,
+        var request = SonioxClient.Request(
+            apiKey: store.apiKey,
             model: config.model,
             languages: config.languageHints,
-            endpointDetection: config.endpointDetection
+            endpointDetection: config.endpointDetection,
+            terms: Vocabulary.terms(for: config),
+            contextText: config.contextNotes
         )
+
+        // Fast path: key already in memory and no endpoint to ask — connect in this same tick.
+        if store.credentialReady, config.tokenEndpoint.trimmed.isEmpty {
+            client.connect(request)
+            return
+        }
+
+        // Otherwise resolve the credential while the mic keeps recording into the buffer.
+        Task { @MainActor in
+            let storedKey = await store.apiKeyWhenReady()
+            guard self.client === client else { return }
+            do {
+                request.apiKey = try await SonioxAuth.resolveKey(
+                    tokenEndpoint: config.tokenEndpoint, storedKey: storedKey
+                )
+                // The user may have cancelled or started over while we were waiting.
+                guard self.client === client else { return }
+                client.connect(request)
+            } catch {
+                guard self.client === client else { return }
+                self.fail((error as? SonioxAuth.Failure)?.errorDescription ?? "取 token 失败")
+            }
+        }
     }
 
     func switchToToggleMode() {
@@ -139,6 +169,7 @@ final class DictationEngine: ObservableObject {
     private func handle(_ update: SonioxClient.Update) {
         switch update {
         case .opened:
+            everConnected = true
             if phase == .connecting { phase = .listening }
         case .text(let final, let partial):
             if phase == .connecting { phase = .listening }
@@ -166,13 +197,15 @@ final class DictationEngine: ObservableObject {
         capture.stop()
         client = nil
 
-        let text = raw.trimmed
+        let config = ConfigStore.shared.config
+        // Last line of defence for the words Soniox still gets wrong despite the term list.
+        let text = Vocabulary.applyCorrections(raw.trimmed, using: config.corrections).trimmed
         guard !text.isEmpty else {
-            fail("没听到内容")
+            // Reporting "heard nothing" when the socket never opened sends people looking at
+            // their microphone instead of at the actual problem.
+            fail(everConnected ? "没听到内容" : "没连上转写服务")
             return
         }
-
-        let config = ConfigStore.shared.config
         var pasted = false
         if config.autoInsert {
             pasted = TextInjector.insert(text) == .pasted
@@ -241,7 +274,7 @@ final class DictationEngine: ObservableObject {
 }
 
 extension Notification.Name {
-    static let quillOpenSettings = Notification.Name("quill.openSettings")
+    static let hearoOpenSettings = Notification.Name("hearo.openSettings")
 }
 
 extension String {

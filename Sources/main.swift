@@ -1,5 +1,11 @@
 import AppKit
 
+// Doubles as CI's smoke test: it forces every framework this binary links to load.
+if CommandLine.arguments.contains("--version") {
+    print("\(AppInfo.name) \(AppInfo.version)")
+    exit(0)
+}
+
 // Top-level code is not main-actor isolated, but it does run on the main thread — assert that
 // once here so the rest of the app can stay @MainActor without hops.
 MainActor.assumeIsolated {

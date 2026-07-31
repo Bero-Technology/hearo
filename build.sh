@@ -1,21 +1,33 @@
 #!/bin/bash
-# Builds Quill.app with swiftc directly — no Xcode project, no package manager, no
-# third-party dependencies. Takes ~20s cold.
+# Builds Hearo.app with swiftc directly — no Xcode project, no package manager, no
+# third-party dependencies. ~20s cold for one architecture.
 #
-#   ./build.sh            -> build/Quill.app
-#   ./build.sh --install  -> also copy to /Applications and relaunch
+#   ./build.sh                 -> build/Hearo.app (this Mac's architecture)
+#   ./build.sh --universal     -> arm64 + x86_64 in one bundle
+#   ./build.sh --zip           -> also build/Hearo-<version>-macos.zip
+#   ./build.sh --install       -> also copy to /Applications and relaunch
 set -euo pipefail
 cd "$(dirname "$0")"
 
-APP_NAME="Quill"
-BUNDLE_ID="com.henryzhang.quill"
+APP_NAME="Hearo"
+BUNDLE_ID="com.henryzhang.hearo"
 VERSION="0.1.0"
 MIN_MACOS="14.0"
 
 INSTALL=0
-[[ "${1:-}" == "--install" ]] && INSTALL=1
+UNIVERSAL=0
+MAKE_ZIP=0
+for arg in "$@"; do
+  case "$arg" in
+    --install)   INSTALL=1 ;;
+    --universal) UNIVERSAL=1 ;;
+    --zip)       MAKE_ZIP=1 ;;
+    *) echo "unknown option: $arg" >&2; exit 2 ;;
+  esac
+done
 
 APP="build/$APP_NAME.app"
+BIN="$APP/Contents/MacOS/$APP_NAME"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
@@ -47,25 +59,43 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-if [[ -f Resources/AppIcon.icns ]]; then
-  cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+[[ -f Resources/AppIcon.icns ]] && cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+
+SOURCES=$(find Sources -name '*.swift' | sort)
+FRAMEWORKS=(-framework AppKit -framework SwiftUI -framework AVFoundation
+            -framework Carbon -framework ApplicationServices -framework Security)
+
+compile() { # compile <arch-triple> <output>
+  # shellcheck disable=SC2086
+  swiftc -O -whole-module-optimization -target "$1" "${FRAMEWORKS[@]}" $SOURCES -o "$2"
+}
+
+if [[ $UNIVERSAL == 1 ]]; then
+  echo "compiling (arm64 + x86_64)…"
+  compile "arm64-apple-macos$MIN_MACOS"  "build/.$APP_NAME-arm64"
+  compile "x86_64-apple-macos$MIN_MACOS" "build/.$APP_NAME-x86_64"
+  lipo -create "build/.$APP_NAME-arm64" "build/.$APP_NAME-x86_64" -output "$BIN"
+  rm -f "build/.$APP_NAME-arm64" "build/.$APP_NAME-x86_64"
+else
+  echo "compiling ($(uname -m))…"
+  compile "$(uname -m)-apple-macos$MIN_MACOS" "$BIN"
 fi
 
-echo "compiling…"
-# shellcheck disable=SC2046
-swiftc \
-  -O -whole-module-optimization \
-  -target "arm64-apple-macos$MIN_MACOS" \
-  -framework AppKit -framework SwiftUI -framework AVFoundation \
-  -framework Carbon -framework ApplicationServices \
-  $(find Sources -name '*.swift' | sort) \
-  -o "$APP/Contents/MacOS/$APP_NAME"
-
-# Ad-hoc signature: enough for TCC (mic / Accessibility) to track the app at all.
+# Ad-hoc signature: the minimum for TCC (mic / Accessibility) to track the app at all.
+# A real Developer ID identity is what makes those grants survive an update — see README.
 codesign --force --sign - --identifier "$BUNDLE_ID" "$APP" >/dev/null 2>&1 || \
   echo "warning: codesign failed; permissions may not stick"
 
-echo "built $APP"
+echo "built $APP  ($(lipo -archs "$BIN"))"
+"$BIN" --version
+
+if [[ $MAKE_ZIP == 1 ]]; then
+  ZIP="build/$APP_NAME-$VERSION-macos.zip"
+  rm -f "$ZIP"
+  # ditto rather than zip: preserves the bundle's symlinks and signature.
+  ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
+  echo "packaged $ZIP"
+fi
 
 if [[ $INSTALL == 1 ]]; then
   pkill -x "$APP_NAME" 2>/dev/null || true

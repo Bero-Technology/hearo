@@ -60,7 +60,10 @@ enum KeyNames {
 // MARK: - Config
 
 struct AppConfig: Codable, Equatable {
-    var sonioxApiKey = ""
+    /// Optional: point at your own endpoint that mints short-lived Soniox keys (the shape
+    /// audio_note's /api/soniox-token already returns: `{"apiKey": "..."}`). When set, no
+    /// long-lived key is stored on this machine at all.
+    var tokenEndpoint = ""
     var model = "stt-rt-v5"
     var languageHints = ["zh", "en"]
     var hotkey = HotkeySpec.fallback
@@ -72,13 +75,21 @@ struct AppConfig: Codable, Equatable {
     var endpointDetection = true
     var launchAtLogin = false
 
+    /// Names, jargon and product words you say often — sent to Soniox as `context.terms`.
+    var vocabulary: [String] = []
+    /// Free-form background, sent as `context.text`. Weaker than terms, good for "what am I
+    /// usually talking about".
+    var contextNotes = ""
+    /// Exact rewrites applied to the finished transcript.
+    var corrections: [Correction] = []
+
     // Hand-rolled so a config.json written by an older build never fails to load.
     init() {}
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = AppConfig()
-        sonioxApiKey = try c.decodeIfPresent(String.self, forKey: .sonioxApiKey) ?? d.sonioxApiKey
+        tokenEndpoint = try c.decodeIfPresent(String.self, forKey: .tokenEndpoint) ?? d.tokenEndpoint
         model = try c.decodeIfPresent(String.self, forKey: .model) ?? d.model
         languageHints = try c.decodeIfPresent([String].self, forKey: .languageHints) ?? d.languageHints
         hotkey = try c.decodeIfPresent(HotkeySpec.self, forKey: .hotkey) ?? d.hotkey
@@ -86,6 +97,9 @@ struct AppConfig: Codable, Equatable {
         holdThresholdMs = try c.decodeIfPresent(Int.self, forKey: .holdThresholdMs) ?? d.holdThresholdMs
         endpointDetection = try c.decodeIfPresent(Bool.self, forKey: .endpointDetection) ?? d.endpointDetection
         launchAtLogin = try c.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? d.launchAtLogin
+        vocabulary = try c.decodeIfPresent([String].self, forKey: .vocabulary) ?? d.vocabulary
+        contextNotes = try c.decodeIfPresent(String.self, forKey: .contextNotes) ?? d.contextNotes
+        corrections = try c.decodeIfPresent([Correction].self, forKey: .corrections) ?? d.corrections
     }
 }
 
@@ -93,9 +107,28 @@ struct AppConfig: Codable, Equatable {
 final class ConfigStore: ObservableObject {
     static let shared = ConfigStore()
 
+    /// Everything except the secret.
     @Published var config: AppConfig {
         didSet { if config != oldValue { save() } }
     }
+
+    /// Backed by the keychain; the published copy exists so SwiftUI can bind to it.
+    @Published var apiKey: String {
+        didSet {
+            guard !suppressPersist, apiKey != oldValue else { return }
+            persist(apiKey)
+        }
+    }
+
+    /// False until the keychain has been consulted. Nothing may conclude "no key configured"
+    /// before this flips.
+    @Published private(set) var credentialReady = false
+
+    /// Ready to transcribe if there is either a key or an endpoint that mints one.
+    var isConfigured: Bool { !apiKey.isEmpty || !config.tokenEndpoint.isEmpty }
+
+    private var suppressPersist = false
+    private var keyWaiters: [CheckedContinuation<String, Never>] = []
 
     private let url = AppInfo.supportDir.appendingPathComponent("config.json")
 
@@ -106,10 +139,63 @@ final class ConfigStore: ObservableObject {
         } else {
             config = AppConfig()
         }
-        if config.sonioxApiKey.isEmpty, let imported = Self.discoverKey() {
-            config.sonioxApiKey = imported
-            L("imported SONIOX_API_KEY from an existing project .env")
+        // Not a single keychain call on the launch path.
+        //
+        // SecItemCopyMatching blocks until macOS's approval dialog is dismissed, and for an
+        // app without a stable Developer ID signature that dialog shows up whenever the
+        // binary's code identity changes — i.e. after every rebuild, and after securityd's
+        // cached authorisation expires. Doing it synchronously in init() froze startup solid:
+        // no menu bar, no hotkey, until someone noticed the dialog.
+        apiKey = ProcessInfo.processInfo.environment["SONIOX_API_KEY"] ?? ""
+        if apiKey.isEmpty {
+            loadKeyInBackground()
+        } else {
+            markCredentialReady()
         }
+    }
+
+    private func loadKeyInBackground() {
+        DispatchQueue.global(qos: .userInitiated).async {
+            var adopted = false
+            var key = Keychain.read(Keychain.sonioxAccount) ?? ""
+            if key.isEmpty, let inherited = Self.adoptExistingKey() {
+                key = inherited
+                adopted = true
+            }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    // Assigning the value we just read back must not write it straight out again.
+                    self.suppressPersist = true
+                    self.apiKey = key
+                    self.suppressPersist = false
+                    // A key inherited from a previous release does need storing under this one.
+                    if adopted { self.persist(key) }
+                    self.markCredentialReady()
+                }
+            }
+        }
+    }
+
+    private func persist(_ key: String) {
+        DispatchQueue.global(qos: .utility).async {
+            Keychain.write(key, to: Keychain.sonioxAccount)
+        }
+    }
+
+    private func markCredentialReady() {
+        credentialReady = true
+        let key = apiKey
+        let waiters = keyWaiters
+        keyWaiters.removeAll()
+        waiters.forEach { $0.resume(returning: key) }
+    }
+
+    /// The stored key, waiting for the keychain load if it is still in flight. A dictation
+    /// started in that window still records — the mic is already open and audio is buffered —
+    /// so waiting here costs latency, never words.
+    func apiKeyWhenReady() async -> String {
+        if credentialReady { return apiKey }
+        return await withCheckedContinuation { keyWaiters.append($0) }
     }
 
     func save() {
@@ -117,29 +203,30 @@ final class ConfigStore: ObservableObject {
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         guard let data = try? enc.encode(config) else { return }
         try? data.write(to: url, options: .atomic)
-        // Config holds a live API key: keep it owner-readable only.
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
 
-    /// First run convenience: reuse the Soniox key already sitting in the audio_note projects
-    /// instead of making the user paste it again.
-    private static func discoverKey() -> String? {
-        if let env = ProcessInfo.processInfo.environment["SONIOX_API_KEY"], !env.isEmpty { return env }
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        let candidates = [
-            "fork_git/audio_note_root/audio_note/.env",
-            "fork_git/audio_note_root/cross-platform/.env",
-        ]
-        for rel in candidates {
-            let path = home.appendingPathComponent(rel)
-            guard let text = try? String(contentsOf: path, encoding: .utf8) else { continue }
-            for line in text.split(separator: "\n") {
-                let trimmed = line.trimmingCharacters(in: .whitespaces)
-                guard trimmed.hasPrefix("SONIOX_API_KEY=") else { continue }
-                let value = String(trimmed.dropFirst("SONIOX_API_KEY=".count))
-                    .trimmingCharacters(in: CharacterSet(charactersIn: "\"' "))
-                if !value.isEmpty { return value }
+    /// Pick up a key left behind by a previous release, once, and move it into this app's
+    /// keychain item. Called off the main thread because either step can prompt.
+    ///   1. the keychain item of a previous release, if the app has been renamed
+    ///   2. a `sonioxApiKey` left in an older build's plaintext config.json (scrubbed after)
+    nonisolated private static func adoptExistingKey() -> String? {
+        for service in AppInfo.previousBundleIDs {
+            guard let key = Keychain.read(Keychain.sonioxAccount, service: service), !key.isEmpty else { continue }
+            L("adopted the API key from the \(service) keychain item")
+            return key
+        }
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        for name in AppInfo.previousNames + [AppInfo.name] {
+            let legacy = support.appendingPathComponent(name).appendingPathComponent("config.json")
+            guard let data = try? Data(contentsOf: legacy),
+                  var object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                  let key = object["sonioxApiKey"] as? String, !key.isEmpty else { continue }
+            object.removeValue(forKey: "sonioxApiKey")
+            if let scrubbed = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted]) {
+                try? scrubbed.write(to: legacy, options: .atomic)
             }
+            L("moved the API key out of \(name)/config.json and into the keychain")
+            return key
         }
         return nil
     }

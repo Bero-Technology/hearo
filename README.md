@@ -1,83 +1,153 @@
-# Quill
+# Hearo
 
-Mac 上按一下就能说话的听写工具。按住热键说话，松手，文字直接落在光标处。
-转写用 Soniox 实时 API —— 和 audio_note 网页版同一个服务，但走 raw PCM，不再经过浏览器。
+Mac 上按住一个键说话，松手，文字落在光标处。转写走 Soniox 实时 API。
 
-菜单栏常驻，没有 Dock 图标，没有窗口，不抢焦点。
-
-## 为什么是纯 Swift
-
-只用系统框架，零第三方依赖：`AVAudioEngine` 采音、`AVAudioConverter` 重采样、
-`URLSessionWebSocketTask` 连 Soniox、Carbon `RegisterEventHotKey` 抢全局热键、
-`CGEvent` 合成 ⌘V。没有 npm、没有 cargo、没有 WebView。
-
-结果：881KB 二进制，冷启动几十毫秒，编译一次 ~20s。
-
-## 用
-
-```bash
-./build.sh             # -> build/Quill.app
-./build.sh --install   # 顺便装到 /Applications 并启动
-```
-
-首次运行会自动从 `~/fork_git/audio_note_root/audio_note/.env` 里读 `SONIOX_API_KEY`，
-存进 `~/Library/Application Support/Quill/config.json`（0600）。没读到就在设置里粘一把。
-
-### 交互
+菜单栏常驻，没有 Dock 图标，没有窗口，不抢焦点。纯 Swift + 系统框架，零第三方依赖，
+881KB 二进制，冷启动 ~360ms。
 
 | 动作 | 结果 |
 | --- | --- |
 | 按住 `⌘\`` 说话，松手 | 转写插入当前光标处 |
-| 快速点一下 `⌘\`` | 进入免手持模式，一直听，再点一下结束 |
-| 菜单栏 → 丢弃这一段 | 停止且不插入 |
+| 快速点一下 `⌘\`` | 免手持模式，一直听，再点一下结束 |
 | `⌘⇧H` | 听写历史 |
-| `⌘,` | 设置（热键、语言、模型、权限） |
+| `⌘,` | 设置 |
 
-`⌘\`` 和系统的「移动焦点到下一个窗口」是同一个组合键。注册是成功的（全局热键优先级更高），
-但如果哪个 App 抢了它，设置里点一下就能换。
+---
 
-### 脚本化
+## 装
+
+### 自己编（最省事，也不会被 Gatekeeper 拦）
 
 ```bash
-kill -USR1 $(pgrep -x Quill)   # 开始 / 结束（免手持模式）
-kill -USR2 $(pgrep -x Quill)   # 丢弃当前这一段
+git clone <repo> hearo && cd hearo
+./build.sh --install        # 编译 + 装到 /Applications + 启动
 ```
 
-Raycast / Keyboard Maestro / Stream Deck 都能这样调。
+只需要 Xcode Command Line Tools（`xcode-select --install`），不需要完整 Xcode、
+不需要 Xcode 工程文件、不需要任何包管理器。macOS 14+。
+
+本机编出来的 app 没有 quarantine 属性，双击就能开。
+
+### 下载现成的
+
+从 Releases 下 `Hearo-<version>-macos.zip`（CI 用 macOS runner 构建，arm64 + x86_64 通用二进制）。
+
+解压后**必须先去掉隔离属性**，否则 macOS 会说「已损坏」：
+
+```bash
+xattr -dr com.apple.quarantine ~/Downloads/Hearo.app
+mv ~/Downloads/Hearo.app /Applications/
+```
+
+这不是这个 app 的问题 —— 任何从网上下载、没有花 99 美元买 Apple Developer ID 做公证
+（notarization）的 app 都是这个待遇。想去掉这一步只有一条路：拿 Developer ID 签名 + 公证，
+在 CI 里加 `xcrun notarytool submit` 即可，代码不用动。
+
+顺带一提，**签名不只是为了 Gatekeeper**：ad-hoc 签名每次重编译代码哈希都变，macOS 的
+权限记录（麦克风、辅助功能）和钥匙串 ACL 都认这个哈希。稳定的 Developer ID 签名才能让
+授权在版本更新之间保留下来。
 
 ## 权限
 
 - **麦克风** —— 必须，第一次启动会问。
-- **辅助功能** —— 用来合成 ⌘V。没给也能用，只是文字停在剪贴板上，自己按 ⌘V。
-  设置里有直达按钮。**每次重新编译后系统可能要求重新授权**（ad-hoc 签名的哈希变了）。
+- **辅助功能** —— 用来合成 ⌘V 把文字送进当前 App。不给也能用，文字会停在剪贴板等你自己按 ⌘V。
+
+## Soniox Key 怎么放
+
+首次启动会弹引导窗：粘贴 key，点「验证」—— 它会真的向 Soniox 换一把 60 秒的临时 key，
+所以当场就知道这把 key 行不行，而不是等第一次听写莫名其妙失败。
+
+优先级：
+
+1. **`SONIOX_API_KEY` 环境变量** —— 开发时最省事，完全绕开钥匙串。
+2. **登录钥匙串** —— 正常用户走这条。service 名是 bundle ID，配置文件里不留密钥。
+3. **自建 token 端点**（设置里填 URL）—— 填了就优先用它：每次听写前 POST 一次，
+   拿一把短期 key，本机一把长期密钥都不用存。返回 `{"apiKey": "…"}` 即可。
+
+> **开发时建议用环境变量。** 钥匙串条目的访问控制绑定在代码签名哈希上，ad-hoc 签名每次
+> 重编译哈希就变，于是 macOS 会弹一次授权框。App 不会因此卡住（钥匙串读取全在后台线程，
+> 见下），但在你点「允许」之前那次听写连不上。普通用户不重编译，所以碰不到这个问题。
+
+## 准确度：让它记住你的词
+
+Soniox 本身很准，但你天天挂在嘴边的人名、产品名、变量名它没见过，就会给你一个
+「转写正确、单词错误」的结果 —— 这是需要手动改的主要来源。两层解决，因为它们的失效方式不同：
+
+**1. 词汇表 → 在模型端修正。** 设置里一行一个词，听写前作为 Soniox `context.terms` 发过去，
+模型解码时就往这些词上靠。实测同一段音频：
+
+| | 输出 |
+| --- | --- |
+| 无 context | "push the **hero** repo … deploy it on **convex**" |
+| 有 context terms | "push the **Hearo** repo … deploy it on **Convex**" |
+
+大小写和拼写一起对了，零运行时开销。
+
+**2. 常错修正 → 兜住漏网的。** `听成了 → 应该是` 的确定性替换，插入前生效。
+英文按整词匹配（`cd` 不会改到 `record` 中间），中文按子串匹配，不区分大小写。
+
+**两层是联动的**：加一条修正，右边那个词会自动进词汇表，于是 Soniox 会慢慢不再听错，
+修正规则逐渐变成冗余。改错别字这件事本身就是在教它。
+
+还有个可选的「背景说明」，作为 `context.text` 发送，比词汇表弱，用来做上下文消歧。
+Soniox 的 context 上限 8000 token，词汇表在 400 条处截断。
+
+## 脚本化
+
+```bash
+kill -USR1 $(pgrep -x Hearo)   # 开始 / 结束（免手持模式）
+kill -USR2 $(pgrep -x Hearo)   # 丢弃当前这一段
+```
+
+Raycast / Keyboard Maestro / Stream Deck 都能这样调。
+
+## 开发
+
+```bash
+./build.sh              # build/Hearo.app，约 20s
+./build.sh --universal  # arm64 + x86_64
+./test.sh               # 纯逻辑自测，用的是 app 自己的源码
+./build/Hearo.app/Contents/MacOS/Hearo   # 前台跑，日志直接打到 stderr
+/usr/bin/log show --predicate 'subsystem == "com.henryzhang.hearo"' --last 5m --style compact
+```
 
 ## 设计上的几个决定
 
 **先开麦，再连网。** 热键按下的瞬间麦克风就开始录，WebSocket 并行连接，连上之前的音频
-在 `SonioxClient` 里排队，socket 一开就补发。所以感知延迟是开麦（~10ms），不是握手（~250ms）。
-日志里那句 `flushing 8894 buffered bytes` 就是它在干活。
+在 `SonioxClient` 里排队，socket 一开就补发。感知延迟是开麦（~10ms），不是握手（~250ms）。
+日志里的 `flushing 8894 buffered bytes` 就是它在干活。同一个缓冲也让「自建 token 端点」
+那多出来的一次往返只花延迟、不丢字。
 
-**热键用 Carbon 而不是 CGEventTap。** `RegisterEventHotKey` 不需要任何权限，
-而且同时给 Pressed 和 Released 事件 —— 按住说话就是靠这个。裸修饰键（像 Wispr Flow 的 fn）
-必须用 event tap，那要辅助功能权限，且每次重编译权限就掉。
+**启动路径上一次钥匙串调用都没有。** `SecItemCopyMatching` 会一直阻塞到 macOS 的授权框被
+点掉。放在 `init()` 里同步调用会把整个启动冻住 —— 没有菜单栏、没有热键，而且用户根本不知道
+有个框在等他。现在读取全在后台线程，需要用到 key 的听写会异步等它。
+
+**热键用 Carbon 而不是 CGEventTap。** `RegisterEventHotKey` 不需要任何权限，而且同时给
+Pressed 和 Released 事件 —— 按住说话就是靠这个。裸修饰键（像 Wispr Flow 的 fn）必须用
+event tap，那要辅助功能权限，且每次重编译权限就掉。
+
+**信号处理器在 `applicationDidFinishLaunching` 的第一行装。** 没接管的 SIGUSR1 默认行为是
+杀进程；装晚了，启动期间来一个脚本触发就把 app 干掉了。
 
 **浮窗是固定尺寸的透明面板，胶囊在里面长大。** 窗口 frame 一动不动，所有动画由 SwiftUI 负责，
-所以文字变长时是顺滑生长而不是一帧帧跳。面板 `ignoresMouseEvents`，永远不会吞掉你的点击。
+文字变长时是顺滑生长而不是一帧帧跳。面板 `ignoresMouseEvents`，永远不会吞掉你的点击。
+水平方向按屏幕居中而不是按 `visibleFrame` —— 侧边 Dock 会让后者目视偏心。
 
 **已确认的词满亮度，还在变的尾巴半透明。** 直接把模型的 final / non-final 状态画出来。
 
-**波形是滚动的移位寄存器，不是对称音量条。** 30 根细条，新采样从右边推进来，旧的渐隐——
-能看见刚说完的那句话的形状。
+**波形是滚动的移位寄存器，不是对称音量条。** 30 根细条，新采样从右边推进来，旧的渐隐 ——
+能看见刚说完那句话的形状。
 
 ## 布局
 
 ```
-Sources/Core/    AppInfo · Config · Hotkey · AudioCapture · SonioxClient · TextInjector
+Sources/Core/    AppInfo · Config · Keychain · Hotkey · AudioCapture
+                 SonioxClient · SonioxAuth · Vocabulary · TextInjector
                  HistoryStore · DictationEngine（状态机）
-Sources/UI/      Design（设计 token）· PillView · PillController · HistoryView
-                 SettingsView · HotkeyRecorder
-Tools/           makeicon.swift（图标由代码生成，和浮窗同一套渐变）
+Sources/UI/      Design（设计 token）· PillView · PillController
+                 WelcomeView（首次引导）· SettingsView · HistoryView · HotkeyRecorder
+Tools/           makeicon.swift（图标由代码生成）· selftest/
 ```
 
-数据都在 `~/Library/Application Support/Quill/`：`config.json` + `history.jsonl`
-（一行一条 JSON，`grep` 直接能用）。不存音频。
+数据都在 `~/Library/Application Support/Hearo/`：`config.json` + `history.jsonl`
+（一行一条 JSON，`grep` 直接能用）。不存音频。API key 不在里面。

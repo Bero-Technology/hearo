@@ -43,19 +43,35 @@ final class SonioxClient: NSObject, URLSessionWebSocketDelegate {
 
     // MARK: - Lifecycle
 
-    func connect(apiKey: String, model: String, languages: [String], endpointDetection: Bool) {
-        let payload: [String: Any] = [
-            "api_key": apiKey,
-            "model": model,
+    struct Request {
+        var apiKey: String
+        var model: String
+        var languages: [String]
+        var endpointDetection: Bool
+        /// Biases decoding toward these exact spellings — see Vocabulary.
+        var terms: [String] = []
+        var contextText: String = ""
+    }
+
+    func connect(_ request: Request) {
+        var payload: [String: Any] = [
+            "api_key": request.apiKey,
+            "model": request.model,
             "audio_format": "pcm_s16le",
             "sample_rate": 16_000,
             "num_channels": 1,
-            "language_hints": languages,
-            "enable_endpoint_detection": endpointDetection,
+            "language_hints": request.languages,
+            "enable_endpoint_detection": request.endpointDetection,
             // Dictation is single-speaker; both of these only add latency and noise here.
             "enable_speaker_diarization": false,
             "enable_language_identification": false,
         ]
+
+        var context: [String: Any] = [:]
+        if !request.terms.isEmpty { context["terms"] = request.terms }
+        let notes = request.contextText.trimmed
+        if !notes.isEmpty { context["text"] = String(notes.prefix(Vocabulary.contextTextLimit)) }
+        if !context.isEmpty { payload["context"] = context }
         let json = (try? JSONSerialization.data(withJSONObject: payload)).flatMap { String(data: $0, encoding: .utf8) }
 
         queue.async {
@@ -81,8 +97,10 @@ final class SonioxClient: NSObject, URLSessionWebSocketDelegate {
 
     func send(_ pcm: Data) {
         queue.async {
-            guard !self.isDone, let task = self.task else { return }
-            if self.isOpen {
+            guard !self.isDone else { return }
+            // Buffers even before connect() is called, so resolving a credential from a token
+            // endpoint costs a round trip of latency but never a word.
+            if self.isOpen, let task = self.task {
                 task.send(.data(pcm)) { if let e = $0 { L("audio send failed: \(e.localizedDescription)") } }
             } else if self.pendingBytes < self.pendingLimit {
                 self.pending.append(pcm)
