@@ -14,7 +14,7 @@ jobs:
   build:
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       # Pure-logic tests, built from the app's own sources. No GUI, no mic, no network.
       - name: Self-test
@@ -29,7 +29,7 @@ jobs:
           echo "architectures: $archs"
           [[ "$archs" == *arm64* && "$archs" == *x86_64* ]] || { echo "missing a slice"; exit 1; }
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: Hearo-app
           path: build/*.zip
