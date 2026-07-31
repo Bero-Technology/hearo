@@ -222,16 +222,19 @@ final class DictationEngine: ObservableObject {
             fail(everConnected ? "没听到内容" : "没连上转写服务")
             return
         }
-        var pasted = false
+        var delivery = TextInjector.Result.clipboardOnly(.noTextField)
         if config.autoInsert {
-            pasted = TextInjector.insert(text) == .pasted
+            delivery = TextInjector.insert(text)
             // Watch what you fix in the next few seconds — that is the training signal.
-            if pasted, config.learnFromEdits { EditWatcher.shared.watch(inserted: text) }
+            if delivery.reachedTheApp, config.learnFromEdits {
+                EditWatcher.shared.watch(inserted: text)
+            }
         } else {
             let pasteboard = NSPasteboard.general
             pasteboard.clearContents()
             pasteboard.setString(text, forType: .string)
         }
+        let pasted = delivery.reachedTheApp
 
         HistoryStore.shared.add(HistoryEntry(
             date: startedAt ?? Date(),
@@ -244,9 +247,17 @@ final class DictationEngine: ObservableObject {
         L("session done: \(text.count) chars in \(Int(Date().timeIntervalSince(startedAt ?? Date()) * 1000))ms, pasted=\(pasted)")
         finalText = text
         partialText = ""
-        message = pasted ? "已插入" : "已复制，⌘V 粘贴"
+        // Say *why* it did not go in — the two failures need different reactions.
+        switch delivery {
+        case .inserted, .pasted:
+            message = "已插入"
+        case .clipboardOnly(.noPermission):
+            message = "缺辅助功能权限 · 已复制"
+        case .clipboardOnly(.noTextField):
+            message = "没有输入框 · 已复制"
+        }
         phase = .done
-        scheduleHide(after: pasted ? 0.9 : 2.2)
+        scheduleHide(after: pasted ? 0.9 : 2.6)
     }
 
     private func fail(_ reason: String) {

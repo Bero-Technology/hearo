@@ -50,6 +50,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         LoginItem.set(enabled: ConfigStore.shared.config.launchAtLogin)
 
+        if ConfigStore.shared.config.autoInsert {
+            TextInjector.promptForTrustIfNeeded()
+        }
+
         // Wait for the keychain to actually answer before deciding this is a first run,
         // otherwise onboarding flashes up in front of people who are already set up.
         ConfigStore.shared.$credentialReady

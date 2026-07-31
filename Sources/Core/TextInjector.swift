@@ -2,18 +2,32 @@ import AppKit
 import ApplicationServices
 import Carbon.HIToolbox
 
-/// Drops text into whatever app had focus.
+/// Gets the transcript into whatever you were typing in.
 ///
-/// Same mechanism Wispr Flow / Typeless use: put the text on the pasteboard, synthesize ⌘V,
-/// then put the pasteboard back. It works in every app that supports paste, which is the
-/// point — AXSelectedText assignment only works in a minority of apps.
+/// Three routes, best first:
 ///
-/// Requires Accessibility permission to post the keystroke. Without it we still leave the
-/// text on the clipboard, so the feature degrades to "press ⌘V yourself".
+///   1. **Straight into the focused field** via the Accessibility API. Replaces the selection
+///      exactly like typing would, and never touches your clipboard — whatever you had copied
+///      stays copied.
+///   2. **⌘V** for apps that expose no writable text element (terminals, some Electron apps).
+///      The clipboard is borrowed and put back afterwards.
+///   3. **Clipboard only**, when there is nothing focused to type into, or when Accessibility
+///      permission is missing. The pill says which, because "it's on the clipboard" and "it's
+///      on the clipboard *because you never granted the permission*" need different reactions.
 enum TextInjector {
-    enum Result {
+    enum Result: Equatable {
+        /// Written directly into the focused field.
+        case inserted
+        /// Pasted with a synthetic ⌘V.
         case pasted
-        case clipboardOnly
+        case clipboardOnly(Reason)
+
+        enum Reason: Equatable {
+            case noPermission
+            case noTextField
+        }
+
+        var reachedTheApp: Bool { self == .inserted || self == .pasted }
     }
 
     static var isTrusted: Bool { AXIsProcessTrusted() }
@@ -29,22 +43,83 @@ enum TextInjector {
 
     @discardableResult
     static func insert(_ text: String) -> Result {
-        guard !text.isEmpty else { return .clipboardOnly }
-        let pasteboard = NSPasteboard.general
-        let snapshot = archive(pasteboard)
-
-        pasteboard.clearContents()
-        pasteboard.setString(text, forType: .string)
+        guard !text.isEmpty else { return .clipboardOnly(.noTextField) }
 
         guard isTrusted else {
+            copyToClipboard(text)
             L("no Accessibility permission — left text on the clipboard")
-            if !promptedForTrust {
-                promptedForTrust = true
-                let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-                _ = AXIsProcessTrustedWithOptions(options)
-            }
-            return .clipboardOnly
+            requestTrustOnce()
+            return .clipboardOnly(.noPermission)
         }
+
+        guard let field = focusedEditableElement() else {
+            copyToClipboard(text)
+            L("nothing focused to type into — left text on the clipboard")
+            return .clipboardOnly(.noTextField)
+        }
+
+        // Preferred: write into the field itself. No clipboard involved, nothing to restore,
+        // no synthetic keystroke that another app might interpret differently.
+        if setSelectedText(field, to: text) {
+            return .inserted
+        }
+
+        // The element exists but will not take a direct write (terminals, some web views).
+        // ⌘V still works there.
+        pasteViaClipboard(text)
+        return .pasted
+    }
+
+    // MARK: - Direct insertion
+
+    /// The focused element, if it is something you can type into.
+    private static func focusedEditableElement() -> AXUIElement? {
+        let system = AXUIElementCreateSystemWide()
+        var focused: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &focused) == .success,
+              let focused, CFGetTypeID(focused as CFTypeRef) == AXUIElementGetTypeID() else { return nil }
+        let element = focused as! AXUIElement
+
+        // Settable selected text is the real test: it is exactly the capability we need, and it
+        // holds for native fields, web inputs and most editors alike.
+        var settable = DarwinBoolean(false)
+        if AXUIElementIsAttributeSettable(element, kAXSelectedTextAttribute as CFString, &settable) == .success,
+           settable.boolValue {
+            return element
+        }
+
+        // Some elements under-report settability but still behave; fall back to the role.
+        var role: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &role) == .success,
+              let name = role as? String else { return nil }
+        let editableRoles: Set<String> = [
+            kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole, "AXSearchField",
+        ]
+        return editableRoles.contains(name) ? element : nil
+    }
+
+    private static func setSelectedText(_ element: AXUIElement, to text: String) -> Bool {
+        let status = AXUIElementSetAttributeValue(
+            element, kAXSelectedTextAttribute as CFString, text as CFTypeRef
+        )
+        if status != .success {
+            L("direct insert refused (AXError \(status.rawValue)) — falling back to ⌘V")
+        }
+        return status == .success
+    }
+
+    // MARK: - Clipboard routes
+
+    private static func copyToClipboard(_ text: String) {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+    }
+
+    private static func pasteViaClipboard(_ text: String) {
+        let pasteboard = NSPasteboard.general
+        let snapshot = archive(pasteboard)
+        copyToClipboard(text)
 
         // Let the physical modifiers from the hotkey settle before synthesizing our own chord,
         // otherwise a still-held ⌘ can turn ⌘V into something else in the target app.
@@ -55,7 +130,21 @@ enum TextInjector {
                 restore(snapshot, to: pasteboard)
             }
         }
-        return .pasted
+    }
+
+    /// Ask at launch when auto-insert is on but the permission is missing — without it the app
+    /// silently degrades to "everything lands on your clipboard", which is not obviously a
+    /// permissions problem from the outside.
+    static func promptForTrustIfNeeded() {
+        guard !isTrusted else { return }
+        requestTrustOnce()
+    }
+
+    private static func requestTrustOnce() {
+        guard !promptedForTrust else { return }
+        promptedForTrust = true
+        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        _ = AXIsProcessTrustedWithOptions(options)
     }
 
     // MARK: - Keystroke
