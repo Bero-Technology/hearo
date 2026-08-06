@@ -9,11 +9,15 @@ import Carbon.HIToolbox
 ///   1. **Straight into the focused field** via the Accessibility API. Replaces the selection
 ///      exactly like typing would, and never touches your clipboard — whatever you had copied
 ///      stays copied.
-///   2. **⌘V** for apps that expose no writable text element (terminals, some Electron apps).
-///      The clipboard is borrowed and put back afterwards.
-///   3. **Clipboard only**, when there is nothing focused to type into, or when Accessibility
-///      permission is missing. The pill says which, because "it's on the clipboard" and "it's
-///      on the clipboard *because you never granted the permission*" need different reactions.
+///   2. **⌘V**, for apps that expose no writable text element *and* for apps where we cannot
+///      identify the field at all. The clipboard is borrowed and put back afterwards.
+///   3. **Clipboard only**, and only when Accessibility permission is missing outright — that is
+///      the one case where there is genuinely nothing else we are allowed to do.
+///
+/// Route 2 used to be reserved for elements that existed but refused a direct write, with
+/// "could not identify a text field" falling through to route 3. That was wrong: the words end
+/// up sitting on the clipboard while you stare at a cursor, and "go paste it yourself" is not a
+/// feature. If the hotkey was pressed at all, something was being typed into; ⌘V lands there.
 enum TextInjector {
     enum Result: Equatable {
         /// Written directly into the focused field.
@@ -52,31 +56,62 @@ enum TextInjector {
             return .clipboardOnly(.noPermission)
         }
 
-        guard let field = focusedEditableElement() else {
-            copyToClipboard(text)
-            L("nothing focused to type into — left text on the clipboard")
-            return .clipboardOnly(.noTextField)
-        }
-
         // Preferred: write into the field itself. No clipboard involved, nothing to restore,
         // no synthetic keystroke that another app might interpret differently.
-        if setSelectedText(field, to: text) {
+        if let field = focusedEditableElement(), setSelectedText(field, to: text) {
             return .inserted
         }
 
-        // The element exists but will not take a direct write (terminals, some web views).
-        // ⌘V still works there.
+        // Either the element refuses a direct write (terminals, some web views) or we could not
+        // identify one at all. Both end here: ⌘V lands in the overwhelming majority of apps, and
+        // the alternative is leaving the words on the clipboard for the user to paste by hand.
         pasteViaClipboard(text)
         return .pasted
     }
+
+    /// Called when a dictation *starts*, so the work of waking up a target app's accessibility
+    /// tree overlaps with the talking instead of delaying the insert.
+    ///
+    /// Chromium — and therefore every Electron app, including some of the ones people dictate
+    /// into most — ships with its accessibility tree switched off, and builds it only once an
+    /// assistive client asks. Until then the focused "element" is not the text field, so route 1
+    /// silently degrades to a ⌘V for the entire app. Asking costs one AX write per process.
+    static func prepareTarget() {
+        guard isTrusted, let app = NSWorkspace.shared.frontmostApplication else { return }
+        let pid = app.processIdentifier
+        guard !preparedApps.contains(pid) else { return }
+        let element = AXUIElementCreateApplication(pid)
+        // A hung target must not hold up the hotkey.
+        AXUIElementSetMessagingTimeout(element, 0.25)
+        // Chromium's own opt-in. AXEnhancedUserInterface is the older AppKit-side equivalent and
+        // is deliberately not set: several apps rearrange their windows when it flips.
+        let status = AXUIElementSetAttributeValue(
+            element, "AXManualAccessibility" as CFString, kCFBooleanTrue
+        )
+        preparedApps.insert(pid)
+        if status == .success {
+            L("asked \(app.localizedName ?? "the target app") to build its accessibility tree")
+        }
+    }
+
+    /// Processes already asked. Keyed by pid, so a relaunched app is asked again.
+    nonisolated(unsafe) private static var preparedApps = Set<pid_t>()
 
     // MARK: - Direct insertion
 
     /// The focused element, if it is something you can type into.
     private static func focusedEditableElement() -> AXUIElement? {
-        let system = AXUIElementCreateSystemWide()
+        if let element = editableFocus(of: AXUIElementCreateSystemWide()) { return element }
+        // The system-wide element reports nothing focused in some apps even when their own app
+        // element knows perfectly well — asking the frontmost app directly is a second,
+        // independent route to the same field.
+        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return nil }
+        return editableFocus(of: AXUIElementCreateApplication(pid))
+    }
+
+    private static func editableFocus(of root: AXUIElement) -> AXUIElement? {
         var focused: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &focused) == .success,
+        guard AXUIElementCopyAttributeValue(root, kAXFocusedUIElementAttribute as CFString, &focused) == .success,
               let focused, CFGetTypeID(focused as CFTypeRef) == AXUIElementGetTypeID() else { return nil }
         let element = focused as! AXUIElement
 

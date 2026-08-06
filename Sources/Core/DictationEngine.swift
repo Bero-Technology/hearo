@@ -13,6 +13,9 @@ final class DictationEngine: ObservableObject {
         case connecting
         case listening
         case finalizing
+        /// Waiting on the cleanup pass. Its own phase because it is the one step that adds
+        /// visible latency after you have stopped talking.
+        case polishing
         case done
         case failed
     }
@@ -89,6 +92,12 @@ final class DictationEngine: ObservableObject {
         startedAt = Date()
         targetApp = NSWorkspace.shared.frontmostApplication?.localizedName
         phase = .connecting
+        // Wake up the target app's accessibility tree now, while there is still talking to do —
+        // an Electron app needs a moment to build one, and doing this at insert time means the
+        // first dictation into it always falls back to ⌘V.
+        if config.autoInsert {
+            DispatchQueue.global(qos: .userInitiated).async { TextInjector.prepareTarget() }
+        }
 
         let client = SonioxClient()
         client.onUpdate = { [weak self] update in self?.handle(update) }
@@ -222,6 +231,31 @@ final class DictationEngine: ObservableObject {
             fail(everConnected ? "没听到内容" : "没连上转写服务")
             return
         }
+
+        guard !config.polish else {
+            // The cleanup pass is a network round trip, so nothing is inserted until it answers
+            // (or gives up). Polisher always returns usable text, so this cannot lose words.
+            phase = .polishing
+            finalText = text
+            partialText = ""
+            Task { @MainActor in
+                let key = await ConfigStore.shared.anthropicKeyWhenReady()
+                var polished = await Polisher.polish(text, config: config, apiKey: key)
+                // Corrections again: the rewrite can reintroduce a spelling you have taught it
+                // to fix. Cheap, and idempotent.
+                polished = Vocabulary.applyCorrections(polished, using: config.corrections).trimmed
+                guard self.phase == .polishing else { return }
+                self.deliver(polished.isEmpty ? text : polished, startedAt: self.startedAt)
+            }
+            return
+        }
+
+        deliver(text, startedAt: startedAt)
+    }
+
+    /// Everything after the text is final: insert it, record it, say what happened.
+    private func deliver(_ text: String, startedAt: Date?) {
+        let config = ConfigStore.shared.config
         var delivery = TextInjector.Result.clipboardOnly(.noTextField)
         if config.autoInsert {
             delivery = TextInjector.insert(text)
