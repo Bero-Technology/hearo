@@ -258,7 +258,15 @@ final class DictationEngine: ObservableObject {
         let config = ConfigStore.shared.config
         var delivery = TextInjector.Result.clipboardOnly(.noTextField)
         if config.autoInsert {
-            delivery = TextInjector.insert(text)
+            // The ⌘V route cannot be confirmed synchronously, so the pill starts from the best
+            // available guess and corrects itself if the paste turns out to have been ignored.
+            // Claiming "已插入" over an empty field is the one outcome worth extra work to avoid.
+            delivery = TextInjector.insert(text) { [weak self] settled in
+                MainActor.assumeIsolated {
+                    guard let self, self.phase == .done else { return }
+                    self.message = Self.message(for: settled)
+                }
+            }
             // Watch what you fix in the next few seconds — that is the training signal.
             if delivery.reachedTheApp, config.learnFromEdits {
                 EditWatcher.shared.watch(inserted: text)
@@ -281,17 +289,24 @@ final class DictationEngine: ObservableObject {
         L("session done: \(text.count) chars in \(Int(Date().timeIntervalSince(startedAt ?? Date()) * 1000))ms, pasted=\(pasted)")
         finalText = text
         partialText = ""
-        // Say *why* it did not go in — the two failures need different reactions.
+        message = Self.message(for: delivery)
+        phase = .done
+        // A message the user has to act on needs to stay up long enough to read.
+        scheduleHide(after: pasted ? 0.9 : 2.6)
+    }
+
+    /// Say *why* it did not go in — each failure needs a different reaction from the user.
+    static func message(for delivery: TextInjector.Result) -> String {
         switch delivery {
         case .inserted, .pasted:
-            message = "已插入"
+            return "已插入"
         case .clipboardOnly(.noPermission):
-            message = "缺辅助功能权限 · 已复制"
+            return "缺辅助功能权限 · 已复制"
         case .clipboardOnly(.noTextField):
-            message = "没有输入框 · 已复制"
+            return "没有输入框 · 已复制"
+        case .clipboardOnly(.notAccepted):
+            return "这个 App 没接收 · ⌘V 粘贴"
         }
-        phase = .done
-        scheduleHide(after: pasted ? 0.9 : 2.6)
     }
 
     private func fail(_ reason: String) {

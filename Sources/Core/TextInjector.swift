@@ -29,6 +29,9 @@ enum TextInjector {
         enum Reason: Equatable {
             case noPermission
             case noTextField
+            /// We tried both routes and neither changed the field. The text is on the clipboard
+            /// and the user does have to paste it — saying so is the only honest option.
+            case notAccepted
         }
 
         var reachedTheApp: Bool { self == .inserted || self == .pasted }
@@ -45,8 +48,13 @@ enum TextInjector {
         NSWorkspace.shared.open(url)
     }
 
+    /// Puts `text` into the focused field and reports what actually happened.
+    ///
+    /// `onSettled` fires later, once the ⌘V route has had time to be honoured, with the final
+    /// verdict — the return value is the best guess available synchronously, and for the paste
+    /// route that guess cannot be confirmed until the target app has processed the keystroke.
     @discardableResult
-    static func insert(_ text: String) -> Result {
+    static func insert(_ text: String, onSettled: ((Result) -> Void)? = nil) -> Result {
         guard !text.isEmpty else { return .clipboardOnly(.noTextField) }
 
         guard isTrusted else {
@@ -56,17 +64,65 @@ enum TextInjector {
             return .clipboardOnly(.noPermission)
         }
 
+        let field = focusedEditableElement()
+        // Read the field *before* writing, so "did this land" is answerable afterwards.
+        let baseline = field.flatMap(value(of:))
+
         // Preferred: write into the field itself. No clipboard involved, nothing to restore,
         // no synthetic keystroke that another app might interpret differently.
-        if let field = focusedEditableElement(), setSelectedText(field, to: text) {
-            return .inserted
+        if let field, setSelectedText(field, to: text) {
+            guard let baseline else {
+                // The element does not expose its value, so there is nothing to compare against.
+                // Trust the success code rather than risk pasting a second copy.
+                return .inserted
+            }
+            if valueChanged(field, from: baseline) {
+                return .inserted
+            }
+            // Chromium accepts the write, returns success, and does nothing with it. The API told
+            // us it worked; the field says otherwise, and the field is the one that matters.
+            L("direct write reported success but the field never changed — falling through to ⌘V")
         }
 
-        // Either the element refuses a direct write (terminals, some web views) or we could not
-        // identify one at all. Both end here: ⌘V lands in the overwhelming majority of apps, and
-        // the alternative is leaving the words on the clipboard for the user to paste by hand.
-        pasteViaClipboard(text)
+        // Either the element refuses a direct write (terminals, some web views), we could not
+        // identify one at all, or the write was silently dropped. All three end here: ⌘V lands in
+        // the overwhelming majority of apps.
+        pasteViaClipboard(text) { pastedOK in
+            // With no field to read, "did it land" is unanswerable — assume the paste worked
+            // rather than telling the user to paste text that is already in place.
+            guard let field, let baseline else { return }
+            let landed = pastedOK || valueChanged(field, from: baseline)
+            if !landed {
+                L("⌘V did not change the field either — the text is on the clipboard")
+            }
+            onSettled?(landed ? .pasted : .clipboardOnly(.notAccepted))
+        }
         return .pasted
+    }
+
+    /// Whether the element's value differs from `baseline`, giving the app a moment to apply the
+    /// change.
+    ///
+    /// "The value changed" rather than "the value contains our text" on purpose: apps normalise
+    /// what you insert — smart quotes, dashes, whitespace collapsing — so a containment check
+    /// reports failure on a perfectly good insert, and a false failure means pasting a *second*
+    /// copy. A write that was silently dropped changes nothing at all, which is exactly what this
+    /// distinguishes.
+    private static func valueChanged(_ element: AXUIElement, from baseline: String) -> Bool {
+        // ~90ms, in small steps: an AX write is applied by the target app's next turn of its own
+        // run loop, not synchronously with our call.
+        for _ in 0..<6 {
+            if let current = value(of: element), current != baseline { return true }
+            Thread.sleep(forTimeInterval: 0.015)
+        }
+        return false
+    }
+
+    private static func value(of element: AXUIElement) -> String? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &value) == .success
+        else { return nil }
+        return value as? String
     }
 
     /// Called when a dictation *starts*, so the work of waking up a target app's accessibility
@@ -151,20 +207,46 @@ enum TextInjector {
         pasteboard.setString(text, forType: .string)
     }
 
-    private static func pasteViaClipboard(_ text: String) {
+    private static func pasteViaClipboard(_ text: String, onSettled: @escaping (Bool) -> Void) {
         let pasteboard = NSPasteboard.general
         let snapshot = archive(pasteboard)
         copyToClipboard(text)
+        let changeCount = pasteboard.changeCount
 
-        // Let the physical modifiers from the hotkey settle before synthesizing our own chord,
-        // otherwise a still-held ⌘ can turn ⌘V into something else in the target app.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+        whenModifiersClear {
             postCommandV()
-            // Restore only after the target app has had time to read the pasteboard.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+            // Give the target app time to service the keystroke before deciding, and before
+            // taking the clipboard back out from under it.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                // A target that read the pasteboard is the strongest signal available when there
+                // is no field to inspect.
+                onSettled(pasteboard.changeCount != changeCount)
                 restore(snapshot, to: pasteboard)
             }
         }
+    }
+
+    /// Runs `body` once the modifier keys are physically up (or after a short grace period).
+    ///
+    /// A fixed 80ms delay was enough for ⌘`: you release the whole chord at once. With fn+Space
+    /// people routinely keep fn held for a moment after letting go of Space, and a synthetic ⌘V
+    /// that arrives while fn is physically down is not read as paste by every app — which looks
+    /// exactly like "it said inserted and nothing happened".
+    private static func whenModifiersClear(_ body: @escaping () -> Void) {
+        let watched: CGEventFlags = [
+            .maskCommand, .maskAlternate, .maskControl, .maskShift, .maskSecondaryFn,
+        ]
+        func attempt(_ remaining: Int) {
+            let held = CGEventSource.flagsState(.combinedSessionState).intersection(watched)
+            guard !held.isEmpty, remaining > 0 else {
+                if !held.isEmpty { L("modifiers still held at paste time — going ahead anyway") }
+                body()
+                return
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { attempt(remaining - 1) }
+        }
+        // Up to ~400ms of waiting; past that the user is holding a modifier for their own reasons.
+        attempt(20)
     }
 
     /// Ask at launch when auto-insert is on but the permission is missing — without it the app
