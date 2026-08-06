@@ -29,6 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         engine.prepare()
         PillController.shared.attach(engine)
+        buildMainMenu()
         buildStatusItem()
 
         HotkeyManager.shared.onPress = { [weak self] in self?.hotkeyPressed() }
@@ -128,6 +129,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else {
             engine.begin(mode: .toggle)
         }
+    }
+
+    // MARK: - Main menu
+
+    /// An accessory app has no menu bar, so it is tempting to skip the main menu entirely — but
+    /// AppKit routes ⌘V and friends through `NSApp.mainMenu`'s key equivalents, not through the
+    /// text field. Without one, *nothing* can be pasted into any window this app opens, which
+    /// happens to include the onboarding step whose entire job is "paste your API key here".
+    /// The menu is never drawn (no menu bar for `.accessory`); it exists for the key equivalents.
+    private func buildMainMenu() {
+        let menu = NSMenu()
+
+        let appItem = NSMenuItem()
+        let appMenu = NSMenu()
+        addStandard(to: appMenu, title: "关于 \(AppInfo.name)", action: #selector(showAbout))
+        appMenu.addItem(.separator())
+        addStandard(to: appMenu, title: "关闭窗口", action: #selector(NSWindow.performClose(_:)), key: "w")
+        addStandard(to: appMenu, title: "隐藏 \(AppInfo.name)", action: #selector(NSApplication.hide(_:)), key: "h")
+        appMenu.addItem(.separator())
+        addStandard(to: appMenu, title: "退出", action: #selector(quit), key: "q")
+        appItem.submenu = appMenu
+        menu.addItem(appItem)
+
+        let editItem = NSMenuItem()
+        let editMenu = NSMenu(title: "编辑")
+        // undo:/redo: live on the responder chain rather than on a concrete class.
+        addStandard(to: editMenu, title: "撤销", action: Selector(("undo:")), key: "z")
+        addStandard(to: editMenu, title: "重做", action: Selector(("redo:")), key: "Z")
+        editMenu.addItem(.separator())
+        addStandard(to: editMenu, title: "剪切", action: #selector(NSText.cut(_:)), key: "x")
+        addStandard(to: editMenu, title: "拷贝", action: #selector(NSText.copy(_:)), key: "c")
+        addStandard(to: editMenu, title: "粘贴", action: #selector(NSText.paste(_:)), key: "v")
+        addStandard(to: editMenu, title: "全选", action: #selector(NSText.selectAll(_:)), key: "a")
+        editItem.submenu = editMenu
+        menu.addItem(editItem)
+
+        NSApp.mainMenu = menu
+    }
+
+    /// Target left nil on purpose: these have to travel the responder chain to reach whichever
+    /// text field is first responder.
+    private func addStandard(to menu: NSMenu, title: String, action: Selector, key: String = "") {
+        menu.addItem(NSMenuItem(title: title, action: action, keyEquivalent: key))
     }
 
     // MARK: - Status item
