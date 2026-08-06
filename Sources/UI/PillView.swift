@@ -54,6 +54,12 @@ struct PillView: View {
                 .transition(.scale(scale: 0.4).combined(with: .opacity))
         case .finalizing:
             Waveform(levels: engine.levels, state: .settling)
+        case .polishing:
+            // A spinner rather than a waveform: the mic is already closed, and the bars would
+            // read as "still listening".
+            ProgressView()
+                .controlSize(.small)
+                .transition(.opacity)
         case .listening:
             Waveform(levels: engine.levels, state: .live)
         case .connecting, .idle:
@@ -68,7 +74,7 @@ struct PillView: View {
         switch engine.phase {
         case .done, .failed:
             return engine.message
-        case .connecting, .listening, .finalizing:
+        case .connecting, .listening, .finalizing, .polishing:
             let text = engine.transcript
             return text.isEmpty ? nil : text
         case .idle:

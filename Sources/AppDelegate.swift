@@ -192,7 +192,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func updateStatusIcon(for phase: DictationEngine.Phase) {
         guard let button = statusItem?.button else { return }
         switch phase {
-        case .connecting, .listening, .finalizing:
+        case .connecting, .listening, .finalizing, .polishing:
             button.contentTintColor = NSColor(Design.hot)
         default:
             button.contentTintColor = nil

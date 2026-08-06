@@ -142,6 +142,15 @@ struct AppConfig: Codable, Equatable {
     /// Exact rewrites applied to the finished transcript.
     var corrections: [Correction] = []
 
+    /// Send the finished transcript to Claude to strip fillers and resolve the corrections you
+    /// make mid-sentence. Off by default: this is the only feature that sends what you said to
+    /// somewhere other than the transcription service.
+    var polish = false
+    var polishModel = "claude-opus-5"
+    /// Below this, a transcript is too short to contain a false start and too easy to "helpfully"
+    /// expand into a sentence.
+    var polishMinChars = 12
+
     // Hand-rolled so a config.json written by an older build never fails to load.
     init() {}
 
@@ -161,6 +170,9 @@ struct AppConfig: Codable, Equatable {
         corrections = try c.decodeIfPresent([Correction].self, forKey: .corrections) ?? d.corrections
         useScreenContext = try c.decodeIfPresent(Bool.self, forKey: .useScreenContext) ?? d.useScreenContext
         learnFromEdits = try c.decodeIfPresent(Bool.self, forKey: .learnFromEdits) ?? d.learnFromEdits
+        polish = try c.decodeIfPresent(Bool.self, forKey: .polish) ?? d.polish
+        polishModel = try c.decodeIfPresent(String.self, forKey: .polishModel) ?? d.polishModel
+        polishMinChars = try c.decodeIfPresent(Int.self, forKey: .polishMinChars) ?? d.polishMinChars
     }
 }
 
@@ -180,6 +192,19 @@ final class ConfigStore: ObservableObject {
             persist(apiKey)
         }
     }
+
+    /// Backed by the same store as `apiKey`, under its own account. Only needed when the cleanup
+    /// pass is on, so it is loaded lazily rather than at launch.
+    @Published var anthropicKey: String = "" {
+        didSet {
+            guard !suppressPersist, anthropicKey != oldValue else { return }
+            let key = anthropicKey
+            DispatchQueue.global(qos: .utility).async { SecretStore.write(key, account: .anthropic) }
+        }
+    }
+
+    private var anthropicLoaded = false
+    private var anthropicWaiters: [CheckedContinuation<String, Never>] = []
 
     /// False until the keychain has been consulted. Nothing may conclude "no key configured"
     /// before this flips.
@@ -253,6 +278,46 @@ final class ConfigStore: ObservableObject {
     func apiKeyWhenReady() async -> String {
         if credentialReady { return apiKey }
         return await withCheckedContinuation { keyWaiters.append($0) }
+    }
+
+    /// Pull the stored key into the published property so the settings field shows it. Fire and
+    /// forget — the read is off the main thread.
+    func loadAnthropicKey() {
+        Task { _ = await anthropicKeyWhenReady() }
+    }
+
+    /// The Anthropic key, reading it from the store on first use. Same reasoning as
+    /// `apiKeyWhenReady()`: the read can block on a keychain prompt, so it never happens on the
+    /// launch path — and by the time the cleanup pass needs it, the dictation is already recorded.
+    func anthropicKeyWhenReady() async -> String {
+        if anthropicLoaded { return anthropicKey }
+        if !anthropicKey.isEmpty { return anthropicKey }
+        if let inherited = ProcessInfo.processInfo.environment["ANTHROPIC_API_KEY"], !inherited.isEmpty {
+            suppressPersist = true
+            anthropicKey = inherited
+            suppressPersist = false
+            anthropicLoaded = true
+            return inherited
+        }
+        let waiter: String = await withCheckedContinuation { continuation in
+            anthropicWaiters.append(continuation)
+            guard anthropicWaiters.count == 1 else { return }
+            DispatchQueue.global(qos: .userInitiated).async {
+                let stored = SecretStore.read(.anthropic) ?? ""
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        self.suppressPersist = true
+                        self.anthropicKey = stored
+                        self.suppressPersist = false
+                        self.anthropicLoaded = true
+                        let waiters = self.anthropicWaiters
+                        self.anthropicWaiters.removeAll()
+                        waiters.forEach { $0.resume(returning: stored) }
+                    }
+                }
+            }
+        }
+        return waiter
     }
 
     func save() {

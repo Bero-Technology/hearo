@@ -197,5 +197,61 @@ check("function keys are recognised",
       "\(KeyNames.isFunctionKey(UInt32(kVK_LeftArrow)))/\(KeyNames.isFunctionKey(UInt32(kVK_F5)))/\(KeyNames.isFunctionKey(UInt32(kVK_Space)))",
       "true/true/false")
 
+print("polish guards")
+
+// The polished text goes straight into the user's document, so every one of these is a case
+// where inserting the model's reply would be worse than inserting the raw transcript.
+
+check("a leaked thinking tag is stripped",
+      Polisher.sanitize("<thinking>hmm</thinking>我需要一个"),
+      "hmm我需要一个")
+
+check("quoted-back text is unwrapped",
+      Polisher.sanitize("\"我需要一个\""),
+      "我需要一个")
+
+check("a quote inside the text is left alone",
+      Polisher.sanitize("他说\"好\"然后走了"),
+      "他说\"好\"然后走了")
+
+let original = "其次是我觉得。 呃，我觉得我需要两个，啊不对，其实一个就够了。"
+
+check("a real cleanup passes",
+      "\(Polisher.isPlausible("其次，我觉得我需要一个就够了。", from: original))",
+      "true")
+
+// The failure that matters most: the transcript reads like a question, so the model answers it.
+check("an answer instead of a cleanup is rejected",
+      "\(Polisher.isPlausible("你需要一个还是两个取决于你的用途。如果只是本地测试，一个就够了；如果要做高可用，那就至少两个。", from: original))",
+      "false")
+
+check("an empty reply is rejected",
+      "\(Polisher.isPlausible("", from: original))",
+      "false")
+
+check("a reply that ate the sentence is rejected",
+      "\(Polisher.isPlausible("一个。", from: original))",
+      "false")
+
+// Punctuation and inter-script spacing can legitimately make a cleanup slightly longer.
+check("slightly longer is still a cleanup",
+      "\(Polisher.isPlausible("我用 Convex。", from: "我用Convex"))",
+      "true")
+
+// A refusal is an HTTP 200 with an empty content array — reading content[0] would crash, and
+// treating it as text would paste nothing.
+check("a refusal yields no text",
+      Polisher.extractText(from: Data(#"{"stop_reason":"refusal","content":[]}"#.utf8)) ?? "nil",
+      "nil")
+
+check("a truncated reply yields no text",
+      Polisher.extractText(from: Data(#"{"stop_reason":"max_tokens","content":[{"type":"text","text":"我需要一"}]}"#.utf8)) ?? "nil",
+      "nil")
+
+// Thinking blocks come first in the content array, so the text block has to be found by type.
+check("text is found past a leading thinking block",
+      Polisher.extractText(from: Data(#"{"stop_reason":"end_turn","content":[{"type":"thinking","thinking":""},{"type":"text","text":"我需要一个"}]}"#.utf8)) ?? "nil",
+      "我需要一个")
+
 print(failures == 0 ? "\nall good" : "\n\(failures) failing")
 exit(failures == 0 ? 0 : 1)

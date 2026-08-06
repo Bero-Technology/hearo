@@ -15,7 +15,13 @@ import Security
 /// never prompts. Everything else gets a 0600 file, which is no worse than what most
 /// single-user Mac tools do and never blocks on a dialog that nobody can see.
 enum SecretStore {
-    private static let account = "soniox-api-key"
+    /// Which secret. Both backends key on this, so a second secret costs no extra plumbing.
+    enum Account: String {
+        case soniox = "soniox-api-key"
+        case anthropic = "anthropic-api-key"
+    }
+
+    private static let account = Account.soniox.rawValue
     private static var fileURL: URL {
         AppInfo.supportDir.appendingPathComponent("credentials.json")
     }
@@ -44,15 +50,15 @@ enum SecretStore {
     // MARK: - Access
 
     /// May block if the keychain decides to ask the user. Always call off the main thread.
-    static func read() -> String? {
-        usesKeychain ? readKeychain() : readFile()
+    static func read(_ account: Account = .soniox) -> String? {
+        usesKeychain ? readKeychain(account: account.rawValue) : readFile(account.rawValue)
     }
 
-    static func write(_ value: String) {
+    static func write(_ value: String, account: Account = .soniox) {
         if usesKeychain {
-            writeKeychain(value)
+            writeKeychain(value, account: account.rawValue)
         } else {
-            writeFile(value)
+            writeFile(value, account: account.rawValue)
         }
     }
 
@@ -75,27 +81,41 @@ enum SecretStore {
 
     // MARK: - File backend
 
-    private static func readFile() -> String? {
+    private static func readFile(_ account: String = Account.soniox.rawValue) -> String? {
         guard let data = try? Data(contentsOf: fileURL),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: String] else { return nil }
         return object[account]
     }
 
-    private static func writeFile(_ value: String) {
-        guard !value.isEmpty else {
+    private static func writeFile(_ value: String, account: String = Account.soniox.rawValue) {
+        // Merge: the file holds every secret, so writing one must not drop the others.
+        var stored = (try? Data(contentsOf: fileURL))
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: String] } ?? [:]
+        if value.isEmpty {
+            stored.removeValue(forKey: account)
+        } else {
+            stored[account] = value
+        }
+        guard !stored.isEmpty else {
             try? FileManager.default.removeItem(at: fileURL)
             return
         }
-        guard let data = try? JSONSerialization.data(withJSONObject: [account: value]) else { return }
-        try? data.write(to: fileURL, options: [.atomic, .completeFileProtection])
-        try? FileManager.default.setAttributes(
-            [.posixPermissions: 0o600], ofItemAtPath: fileURL.path
-        )
+        guard let data = try? JSONSerialization.data(withJSONObject: stored) else { return }
+        // Create with 0600 *before* writing rather than tightening afterwards: an atomic write
+        // lands at 0644 and a chmod after the fact leaves a window where the key is readable.
+        let fm = FileManager.default
+        if !fm.fileExists(atPath: fileURL.path) {
+            fm.createFile(atPath: fileURL.path, contents: nil, attributes: [.posixPermissions: 0o600])
+        }
+        try? data.write(to: fileURL)
+        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
     }
 
     // MARK: - Keychain backend
 
-    private static func readKeychain(service: String = AppInfo.bundleID) -> String? {
+    private static func readKeychain(
+        service: String = AppInfo.bundleID, account: String = Account.soniox.rawValue
+    ) -> String? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -109,7 +129,7 @@ enum SecretStore {
         return String(data: data, encoding: .utf8)
     }
 
-    private static func writeKeychain(_ value: String) {
+    private static func writeKeychain(_ value: String, account: String = Account.soniox.rawValue) {
         let identity: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: AppInfo.bundleID,

@@ -148,6 +148,30 @@ struct SettingsView: View {
                     caption("一两句话说明你平时在聊什么，比如「在做 Mac 听写工具，常提 Soniox、Convex、Cloudflare Workers」。比词汇表弱，但能帮上下文消歧。")
                 }
 
+                section("说话方式的纠正（可选）") {
+                    Toggle("整理口水词和说到一半的改口", isOn: Binding(
+                        get: { store.config.polish },
+                        set: { store.config.polish = $0; if $0 { store.loadAnthropicKey() } }
+                    ))
+                    if store.config.polish {
+                        SecureField("Anthropic API Key", text: $store.anthropicKey)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(maxWidth: 300)
+                        Picker("模型", selection: Binding(
+                            get: { store.config.polishModel },
+                            set: { store.config.polishModel = $0 }
+                        )) {
+                            Text("Opus 5").tag("claude-opus-5")
+                            Text("Sonnet 5").tag("claude-sonnet-5")
+                            Text("Haiku 4.5").tag("claude-haiku-4-5")
+                        }
+                        .pickerStyle(.segmented)
+                        .frame(maxWidth: 280)
+                        caption("越往右越快越便宜。整理这件事不难，Haiku 4.5 通常就够，Opus 5 在中英混说和长句改口上更稳。")
+                    }
+                    caption("「我需要两个，啊不对，其实一个就够了」→「我需要一个」。松手后多一次网络往返（约 0.5–1.5 秒），所以默认关。**这一段文字会发给 Anthropic** —— 转写本来只经过 Soniox，开了这个就多一家。任何异常（超时、被拒、模型跑偏）都会原样插入未整理的转写，不会丢字。")
+                }
+
                 section("行为") {
                     Toggle("转写完直接插入光标处", isOn: Binding(
                         get: { store.config.autoInsert },
