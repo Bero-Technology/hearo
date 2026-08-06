@@ -9,12 +9,39 @@ struct HotkeySpec: Codable, Equatable {
     var keyCode: UInt32
     /// Carbon modifier mask (cmdKey | optionKey | ...).
     var modifiers: UInt32
+    /// The fn / 🌐 key. Carbon has no modifier bit for it, so a spec with this set is delivered
+    /// by the event-tap backend rather than RegisterEventHotKey — see HotkeyManager.
+    var usesFn: Bool
 
-    /// ⌘` — chosen by the user. Grave is kVK_ANSI_Grave (0x32).
+    init(keyCode: UInt32, modifiers: UInt32, usesFn: Bool = false) {
+        self.keyCode = keyCode
+        self.modifiers = modifiers
+        self.usesFn = usesFn
+    }
+
+    // Hand-rolled for the same reason AppConfig is: a config.json written before fn support
+    // must still load. decodeIfPresent on the outside is not enough — a throw in here would
+    // take the whole config down with it and silently reset every setting.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        keyCode = try c.decode(UInt32.self, forKey: .keyCode)
+        modifiers = try c.decode(UInt32.self, forKey: .modifiers)
+        usesFn = try c.decodeIfPresent(Bool.self, forKey: .usesFn) ?? false
+    }
+
+    /// ⌘` — Grave is kVK_ANSI_Grave (0x32).
     static let fallback = HotkeySpec(keyCode: UInt32(kVK_ANSI_Grave), modifiers: UInt32(cmdKey))
+    /// fn + Space. Nothing else on the keyboard is this easy to hold while talking, and macOS
+    /// ships no default binding for it.
+    static let fnSpace = HotkeySpec(keyCode: UInt32(kVK_Space), modifiers: 0, usesFn: true)
+
+    /// Needs the event tap rather than Carbon.
+    var needsEventTap: Bool { usesFn }
 
     var display: String {
         var s = ""
+        // A word rather than a glyph, and spaced, because "fnSpace" is unreadable.
+        if usesFn { s += "fn " }
         if modifiers & UInt32(controlKey) != 0 { s += "⌃" }
         if modifiers & UInt32(optionKey) != 0 { s += "⌥" }
         if modifiers & UInt32(shiftKey) != 0 { s += "⇧" }
@@ -30,6 +57,20 @@ struct HotkeySpec: Codable, Equatable {
         if flags.contains(.control) { m |= UInt32(controlKey) }
         return m
     }
+
+    /// The four real modifiers as CGEventFlags, for comparing against a tapped event. Caps lock,
+    /// the numeric keypad and fn itself are deliberately not in here: they are either noise or
+    /// checked separately.
+    var cgModifiers: CGEventFlags {
+        var flags: CGEventFlags = []
+        if modifiers & UInt32(cmdKey) != 0 { flags.insert(.maskCommand) }
+        if modifiers & UInt32(optionKey) != 0 { flags.insert(.maskAlternate) }
+        if modifiers & UInt32(shiftKey) != 0 { flags.insert(.maskShift) }
+        if modifiers & UInt32(controlKey) != 0 { flags.insert(.maskControl) }
+        return flags
+    }
+
+    static let comparedCGModifiers: CGEventFlags = [.maskCommand, .maskAlternate, .maskShift, .maskControl]
 }
 
 enum KeyNames {
@@ -54,6 +95,19 @@ enum KeyNames {
 
     static func label(for keyCode: UInt32) -> String {
         named[Int(keyCode)] ?? "key\(keyCode)"
+    }
+
+    /// Keys that are *themselves* function keys. NSEvent sets `.function` for all of these even
+    /// when fn is not held, so "is fn down?" can only be read off the flag for other keys.
+    private static let functionKeys: Set<Int> = [
+        kVK_F1, kVK_F2, kVK_F3, kVK_F4, kVK_F5, kVK_F6, kVK_F7, kVK_F8, kVK_F9, kVK_F10,
+        kVK_F11, kVK_F12, kVK_F13, kVK_F14, kVK_F15, kVK_F16, kVK_F17, kVK_F18, kVK_F19, kVK_F20,
+        kVK_LeftArrow, kVK_RightArrow, kVK_UpArrow, kVK_DownArrow,
+        kVK_PageUp, kVK_PageDown, kVK_Home, kVK_End, kVK_ForwardDelete, kVK_Help,
+    ]
+
+    static func isFunctionKey(_ keyCode: UInt32) -> Bool {
+        functionKeys.contains(Int(keyCode))
     }
 }
 

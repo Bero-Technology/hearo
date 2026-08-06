@@ -1,5 +1,6 @@
 // Exercises the pure logic that rewrites your text, built from the same sources as the app.
 //   ./test.sh
+import Carbon.HIToolbox
 import Foundation
 
 var failures = 0
@@ -153,6 +154,48 @@ check("filters sentence-start stopwords",
 check("rejects short and numeric junk",
       "\(TermExtractor.isPlausible("ab"))/\(TermExtractor.isPlausible("12345"))/\(TermExtractor.isPlausible("Soniox"))",
       "false/false/true")
+
+print("hotkey specs")
+
+// A config.json written before fn support has no `usesFn` key. Throwing here would take the
+// whole AppConfig decode down with it and silently reset every setting the user has.
+// 2048 is optionKey, 49 is Space.
+let legacyHotkey = #"{"keyCode":49,"modifiers":2048}"#
+check("a pre-fn config still decodes",
+      (try? JSONDecoder().decode(HotkeySpec.self, from: Data(legacyHotkey.utf8)))?.display ?? "threw",
+      "⌥Space")
+
+let legacyConfig = #"{"hotkey":{"keyCode":50,"modifiers":256},"model":"stt-rt-v5"}"#
+check("a pre-fn AppConfig still decodes",
+      (try? JSONDecoder().decode(AppConfig.self, from: Data(legacyConfig.utf8)))?.hotkey.display ?? "threw",
+      "⌘`")
+
+check("fn round-trips through JSON",
+      {
+          guard let data = try? JSONEncoder().encode(HotkeySpec.fnSpace),
+                let back = try? JSONDecoder().decode(HotkeySpec.self, from: data) else { return "threw" }
+          return "\(back.display)/\(back.usesFn)/\(back.needsEventTap)"
+      }(),
+      "fn Space/true/true")
+
+check("fn+space needs the tap, ⌘` does not",
+      "\(HotkeySpec.fnSpace.needsEventTap)/\(HotkeySpec.fallback.needsEventTap)",
+      "true/false")
+
+// The tap compares these against a live event's flags; a mismatch either eats every space on the
+// system or never fires at all.
+check("carbon modifiers map to cg flags",
+      {
+          let spec = HotkeySpec(keyCode: 49, modifiers: UInt32(cmdKey | optionKey))
+          return "\(spec.cgModifiers.contains(.maskCommand))/\(spec.cgModifiers.contains(.maskAlternate))/\(spec.cgModifiers.contains(.maskShift))"
+      }(),
+      "true/true/false")
+
+// NSEvent sets .function for arrows and F-keys whether or not fn is held, so the recorder can
+// only read "fn is down" off that flag for other keys.
+check("function keys are recognised",
+      "\(KeyNames.isFunctionKey(UInt32(kVK_LeftArrow)))/\(KeyNames.isFunctionKey(UInt32(kVK_F5)))/\(KeyNames.isFunctionKey(UInt32(kVK_Space)))",
+      "true/true/false")
 
 print(failures == 0 ? "\nall good" : "\n\(failures) failing")
 exit(failures == 0 ? 0 : 1)

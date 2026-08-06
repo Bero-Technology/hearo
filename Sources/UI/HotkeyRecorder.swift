@@ -60,9 +60,15 @@ struct HotkeyRecorder: NSViewRepresentable {
                 return
             }
             let modifiers = HotkeySpec.carbonModifiers(from: event.modifierFlags)
+            // NSEvent sets .function for arrows and F-keys too, so the flag only means "fn is
+            // physically held" for keys that are not themselves function keys.
+            let usesFn = event.modifierFlags.contains(.function)
+                && !KeyNames.isFunctionKey(UInt32(event.keyCode))
             // A bare key would fire while typing; require at least one modifier.
-            guard modifiers != 0 else { NSSound.beep(); return }
-            let captured = HotkeySpec(keyCode: UInt32(event.keyCode), modifiers: modifiers)
+            guard modifiers != 0 || usesFn else { NSSound.beep(); return }
+            let captured = HotkeySpec(
+                keyCode: UInt32(event.keyCode), modifiers: modifiers, usesFn: usesFn
+            )
             spec = captured
             recording = false
             onCapture?(captured)

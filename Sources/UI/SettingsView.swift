@@ -1,5 +1,6 @@
 import AVFoundation
 import AppKit
+import Carbon.HIToolbox
 import SwiftUI
 
 struct SettingsView: View {
@@ -31,8 +32,22 @@ struct SettingsView: View {
                                 .font(Design.metaFont)
                                 .foregroundStyle(Design.bad)
                         }
+                        if HotkeyManager.shared.problem == .needsPermission {
+                            Button("去授权", action: TextInjector.openAccessibilitySettings)
+                                .controlSize(.small)
+                        }
+                    }
+                    // One click, because macOS itself swallows some chords before a recorder view
+                    // ever sees them — fn+Space among them, on some keyboard layouts.
+                    HStack(spacing: 6) {
+                        ForEach(presets, id: \.label) { preset in
+                            presetChip(preset)
+                        }
                     }
                     caption("按住说话，松手插入。快速点一下进入免手持模式，再点一下结束。")
+                    if store.config.hotkey.usesFn {
+                        caption("fn 组合键走的是事件拦截（Carbon 没有 fn 修饰位），需要辅助功能权限，授权后立即生效。")
+                    }
                 }
 
                 section("Soniox") {
@@ -170,7 +185,7 @@ struct SettingsView: View {
         .background(Color(nsColor: .windowBackgroundColor))
         .onAppear {
             refreshStatus()
-            hotkeyStatus = HotkeyManager.shared.isRegistered ? "" : "这个组合键被占用了，换一个"
+            hotkeyStatus = HotkeyManager.shared.problem?.message ?? ""
         }
     }
 
@@ -203,6 +218,35 @@ struct SettingsView: View {
             .font(Design.metaFont)
             .foregroundStyle(.tertiary)
             .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var presets: [(label: String, spec: HotkeySpec)] {
+        [
+            ("fn + 空格", .fnSpace),
+            ("⌥ 空格", HotkeySpec(keyCode: UInt32(kVK_Space), modifiers: UInt32(optionKey))),
+            ("⌘ `", .fallback),
+        ]
+    }
+
+    private func presetChip(_ preset: (label: String, spec: HotkeySpec)) -> some View {
+        let selected = store.config.hotkey == preset.spec
+        return Button {
+            store.config.hotkey = preset.spec
+            register()
+        } label: {
+            Text(preset.label)
+                .font(Design.metaFont)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .background(
+                    selected ? AnyShapeStyle(Design.hot.opacity(0.20)) : AnyShapeStyle(Color.primary.opacity(0.06)),
+                    in: Capsule()
+                )
+                .overlay {
+                    Capsule().strokeBorder(selected ? Design.hot.opacity(0.55) : Color.clear, lineWidth: 1)
+                }
+        }
+        .buttonStyle(.plain)
     }
 
     private func languageChip(_ language: (code: String, name: String)) -> some View {
@@ -267,7 +311,7 @@ struct SettingsView: View {
 
     private func register() {
         HotkeyManager.shared.register(store.config.hotkey)
-        hotkeyStatus = HotkeyManager.shared.isRegistered ? "" : "这个组合键被占用了，换一个"
+        hotkeyStatus = HotkeyManager.shared.problem?.message ?? ""
     }
 
     private func refreshStatus() {
