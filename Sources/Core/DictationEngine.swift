@@ -264,7 +264,7 @@ final class DictationEngine: ObservableObject {
         case .clipboardOnly(.noPermission):
             message = "缺辅助功能权限 · 已复制"
         case .clipboardOnly(.noTextField):
-            message = "没有输入框 · 已复制"
+            message = "没有可插入的应用 · 已复制"
         }
         phase = .done
         scheduleHide(after: pasted ? 0.9 : 2.6)
@@ -316,6 +316,9 @@ final class DictationEngine: ObservableObject {
 extension Notification.Name {
     static let hearoOpenSettings = Notification.Name("hearo.openSettings")
     static let hearoOpenVocabulary = Notification.Name("hearo.openVocabulary")
+    /// A transcript could not be inserted because Accessibility is missing — show the user
+    /// where to fix it, since the pill only has room to say that it happened.
+    static let hearoAccessibilityBlocked = Notification.Name("hearo.accessibilityBlocked")
 }
 
 extension String {

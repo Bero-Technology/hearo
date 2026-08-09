@@ -18,7 +18,7 @@ final class HotkeyManager {
     var onPress: (() -> Void)?
     var onRelease: (() -> Void)?
 
-    private let signature: OSType = 0x51_55_4C_4C // 'QULL'
+    private let signature: OSType = 0x48_45_41_52 // 'HEAR'
     private var hotKeyRef: EventHotKeyRef?
     private var handlerRef: EventHandlerRef?
 
@@ -56,7 +56,7 @@ final class HotkeyManager {
     }
 
     /// Readable from the C callback (which is not main-actor isolated).
-    nonisolated var signatureForCallback: OSType { 0x51_55_4C_4C }
+    nonisolated var signatureForCallback: OSType { 0x48_45_41_52 }
 
     @discardableResult
     func register(_ spec: HotkeySpec) -> OSStatus {

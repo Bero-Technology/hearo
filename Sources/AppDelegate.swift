@@ -48,6 +48,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             .sink { [weak self] _ in self?.openVocabulary() }
             .store(in: &subscriptions)
 
+        // A transcript that could not be inserted is a dead end unless someone says why.
+        NotificationCenter.default.publisher(for: .hearoAccessibilityBlocked)
+            .sink { [weak self] _ in self?.openSettings() }
+            .store(in: &subscriptions)
+
         LoginItem.set(enabled: ConfigStore.shared.config.launchAtLogin)
         Permissions.shared.startWatching()
 
@@ -169,7 +174,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else {
             add(to: menu, title: "开始听写", action: #selector(startDictation))
         }
-        let hint = NSMenuItem(title: "按住 \(hotkey) 说话", action: nil, keyEquivalent: "")
+        // A hotkey another app already owns makes this whole app look broken and silent, so say
+        // so here rather than only in a settings window nobody has a reason to open.
+        let hint = HotkeyManager.shared.isRegistered
+            ? NSMenuItem(title: "按住 \(hotkey) 说话", action: nil, keyEquivalent: "")
+            : NSMenuItem(title: "⚠︎ \(hotkey) 被别的 App 占用了 —— 到设置里换一个", action: nil, keyEquivalent: "")
         hint.isEnabled = false
         menu.addItem(hint)
 
