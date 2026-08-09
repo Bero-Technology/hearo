@@ -51,11 +51,15 @@ mv ~/Downloads/Hearo.app /Applications/
 授权在版本更新之间保留下来。
 
 如果你经常改代码、烦透了每次重装都要重新授权：用一张**自签名的代码签名证书**就够了，
-不用花那 99 美元。钥匙串访问 → 证书助理 → 创建证书，类型选「代码签名」，然后：
+不用花那 99 美元。跑一次：
 
 ```bash
-CODESIGN_IDENTITY="你的证书名" ./build.sh --install
+./Tools/setup-signing.sh
 ```
+
+它生成证书、导进登录钥匙串、标记为受信任（这一步会弹一次系统密码框——自签名证书没有
+第三方替它背书，背书的人是你）。之后 `./build.sh` 会自己找到它，不用记着 export 变量。
+手上已经有 Developer ID 的话，`CODESIGN_IDENTITY="你的证书名" ./build.sh` 依然有效。
 
 自签名证书给出的 designated requirement 是「bundle ID + 这张证书」，不含代码哈希，
 所以重编译之后权限还在。它不解决 Gatekeeper（别人下载仍然要 `xattr`），只解决你自己的授权反复掉。

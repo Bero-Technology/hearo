@@ -85,9 +85,24 @@ fi
 # designated requirement is the code hash, so every rebuild looks like a different app and
 # mic / Accessibility grants reset. Set CODESIGN_IDENTITY to any real identity — a free
 # self-signed cert is enough — and those grants survive rebuilds. See README.
-IDENTITY="${CODESIGN_IDENTITY:--}"
+IDENTITY="${CODESIGN_IDENTITY:-}"
+if [[ -z "$IDENTITY" ]]; then
+  # Pick up a stable identity if the machine has one, rather than making every developer remember
+  # to export a variable. Tools/setup-signing.sh creates it; without it we fall back to ad-hoc and
+  # say what that costs, because "your permissions reset again" is otherwise unexplainable.
+  IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null \
+    | sed -n 's/.*"\(Hearo Dev\)".*/\1/p' | head -1)"
+fi
+IDENTITY="${IDENTITY:--}"
 if codesign --force --sign "$IDENTITY" --identifier "$BUNDLE_ID" "$APP" >/dev/null 2>&1; then
-  [[ "$IDENTITY" != "-" ]] && echo "signed with: $IDENTITY"
+  if [[ "$IDENTITY" != "-" ]]; then
+    echo "signed with: $IDENTITY"
+    # Printed rather than promised: this line is what TCC actually matches on, and it must not
+    # mention cdhash. If it does, grants will reset on the next rebuild and you want to know now.
+    echo "  requirement: $(codesign -d -r- "$APP" 2>&1 | sed -n 's/^designated => //p')"
+  else
+    echo "ad-hoc signed — 权限每次重建都会掉。跑一次 ./Tools/setup-signing.sh 可以根治。"
+  fi
 else
   echo "warning: codesign failed with identity '$IDENTITY'; permissions may not stick"
 fi
