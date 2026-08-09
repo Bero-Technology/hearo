@@ -44,6 +44,12 @@ final class SonioxClient: NSObject, URLSessionWebSocketDelegate {
     private var finalText = ""
     private var partialText = ""
 
+    /// Session bookkeeping. "没听到内容" has at least three causes — a microphone that produced
+    /// nothing, a socket that died mid-sentence, and a press too short to contain speech — and
+    /// until these are recorded the log cannot tell them apart.
+    private var bytesSent = 0
+    private var openedAt: Date?
+
     /// Text confirmed by *previous* connections. A reconnect starts a new Soniox session with an
     /// empty transcript, so what the old one had already committed has to be carried over here or
     /// the first half of the sentence disappears.
@@ -168,6 +174,7 @@ final class SonioxClient: NSObject, URLSessionWebSocketDelegate {
             // Buffers even before connect() is called, so resolving a credential from a token
             // endpoint costs a round trip of latency but never a word.
             if self.isOpen, let task = self.task {
+                self.bytesSent += pcm.count
                 task.send(.data(pcm)) { if let e = $0 { L("audio send failed: \(e.localizedDescription)") } }
             } else if self.pendingBytes < self.pendingLimit {
                 self.pending.append(pcm)
@@ -210,6 +217,7 @@ final class SonioxClient: NSObject, URLSessionWebSocketDelegate {
     ) {
         guard !isDone, let task else { return }
         isOpen = true
+        if openedAt == nil { openedAt = Date() }
         L("soniox socket open (flushing \(pendingBytes) buffered bytes, \(pendingTerms.count) terms)")
         var payload = self.payload
         if !pendingTerms.isEmpty {
@@ -297,7 +305,13 @@ final class SonioxClient: NSObject, URLSessionWebSocketDelegate {
         partialText = partial
 
         if object["finished"] as? Bool == true {
-            L("soniox finished, \(transcriptSoFar.count + partialText.count) chars")
+            // Characters, audio actually sent, and how long the socket was up. "没听到内容" has at
+            // least three causes — a microphone that produced nothing, a socket that died, and a
+            // press too short to contain speech — and one number cannot tell them apart. The log
+            // said only "0 chars", which is the one fact that fits all three.
+            let seconds = openedAt.map { Date().timeIntervalSince($0) } ?? 0
+            L(String(format: "soniox finished, %d chars from %dKB audio over %.1fs (%d reconnects)",
+                     transcriptSoFar.count + partialText.count, bytesSent / 1024, seconds, reconnects))
             emit(.finished(final: transcriptSoFar + partialText))
             teardown()
         } else {
