@@ -34,6 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         HotkeyManager.shared.onPress = { [weak self] in self?.hotkeyPressed() }
         HotkeyManager.shared.onRelease = { [weak self] in self?.hotkeyReleased() }
+        HotkeyManager.shared.onToggle = { [weak self] in self?.hotkeyToggled() }
         HotkeyManager.shared.register(ConfigStore.shared.config.hotkey)
 
         engine.$phase
@@ -123,9 +124,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         guard let pressedAt else { return }
         self.pressedAt = nil
+        // The fn tap only reports a hold that already outlived its own threshold, so measuring
+        // again here would measure the wrong thing: the clock starts when the hold was *confirmed*,
+        // not when the key went down, and every short sentence would be reclassified as a tap.
+        guard !HotkeyManager.shared.preQualifiedHold else {
+            engine.end()
+            return
+        }
         let heldMs = Date().timeIntervalSince(pressedAt) * 1000
         if heldMs < Double(ConfigStore.shared.config.holdThresholdMs) {
             // Too quick to be speech: treat it as "start and keep listening".
+            engine.switchToToggleMode()
+        } else {
+            engine.end()
+        }
+    }
+
+    /// fn+Space: hands free, whatever is currently happening.
+    ///
+    /// Three cases, one key: nothing running starts a hands-free session; a hold in progress keeps
+    /// its words and stops needing the key held down; a hands-free session already running stops.
+    private func hotkeyToggled() {
+        pressedAt = nil
+        pressConsumedByStop = false
+        guard engine.isActive else {
+            engine.begin(mode: .toggle)
+            return
+        }
+        if engine.mode == .hold {
             engine.switchToToggleMode()
         } else {
             engine.end()
@@ -247,7 +273,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else {
             add(to: menu, title: "开始听写", action: #selector(startDictation))
         }
-        let hint = NSMenuItem(title: "按住 \(hotkey) 说话", action: nil, keyEquivalent: "")
+        let holds = ConfigStore.shared.config.fnHoldToTalk && ConfigStore.shared.config.hotkey.usesFn
+        let hint = NSMenuItem(title: holds ? "按住 fn 说话 · \(hotkey) 免手持" : "按住 \(hotkey) 说话",
+                              action: nil, keyEquivalent: "")
         hint.isEnabled = false
         menu.addItem(hint)
 

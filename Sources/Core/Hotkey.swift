@@ -35,6 +35,13 @@ final class HotkeyManager {
 
     var onPress: (() -> Void)?
     var onRelease: (() -> Void)?
+    /// fn+Space: "hands free", whatever that means for the session currently running.
+    var onToggle: (() -> Void)?
+
+    /// True when the press being reported already survived the tap's own hold threshold, so the
+    /// caller must not apply a second one. Without this, a hold is measured from the moment it was
+    /// *confirmed* rather than from when it began, and every short utterance gets reclassified.
+    private(set) var preQualifiedHold = false
 
     /// Non-nil when the last register() did not take effect, so the UI can say why.
     private(set) var problem: Problem?
@@ -51,9 +58,19 @@ final class HotkeyManager {
     private var permissionRetry: Timer?
 
     private init() {
-        tap.onPress = { [weak self] in self?.onPress?() }
+        tap.onPress = { [weak self] in
+            self?.preQualifiedHold = true
+            self?.onPress?()
+        }
         tap.onRelease = { [weak self] in self?.onRelease?() }
+        tap.onToggle = { [weak self] in
+            self?.preQualifiedHold = false
+            self?.onToggle?()
+        }
     }
+
+    /// Carbon presses have no threshold of their own, so the caller keeps applying its own.
+    func markCarbonPress() { preQualifiedHold = false }
 
     // MARK: - Registration
 
@@ -63,6 +80,7 @@ final class HotkeyManager {
         permissionRetry = nil
         unregister()
 
+        tap.holdToTalk = ConfigStore.shared.config.fnHoldToTalk
         guard spec.needsEventTap else {
             problem = registerCarbon(spec) ? nil : .taken
             return
@@ -134,7 +152,7 @@ final class HotkeyManager {
             let pressed = GetEventKind(eventRef) == UInt32(kEventHotKeyPressed)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    if pressed { manager.onPress?() } else { manager.onRelease?() }
+                    if pressed { manager.markCarbonPress(); manager.onPress?() } else { manager.onRelease?() }
                 }
             }
             return noErr
@@ -157,15 +175,26 @@ final class HotkeyManager {
 final class FnHotkeyTap {
     var onPress: (() -> Void)?
     var onRelease: (() -> Void)?
+    var onToggle: (() -> Void)?
 
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
     private var spec = HotkeySpec.fnSpace
-    /// The chord is down and a release is still owed.
-    private var isDown = false
+    /// fn itself is physically down.
+    private var fnDown = false
+    /// A hold session is running and owes a release.
+    private var holdActive = false
     /// We consumed the key-down, so its key-up must be consumed too — otherwise the target app
     /// sees a key-up with no matching key-down.
     private var owesKeyUp = false
+    private var holdArm: DispatchWorkItem?
+
+    /// Hold fn on its own to talk.
+    var holdToTalk = true
+    /// Long enough that a stray tap of fn is not a dictation, short enough to disappear into the
+    /// gap between pressing a key and starting to speak. Everything before this point is audio
+    /// nobody recorded, which is the reason it is not larger.
+    var holdDelay: TimeInterval = 0.25
 
     var isRunning: Bool { tap != nil }
 
@@ -214,7 +243,9 @@ final class FnHotkeyTap {
         }
         source = nil
         tap = nil
-        isDown = false
+        disarmHold()
+        fnDown = false
+        holdActive = false
         owesKeyUp = false
     }
 
@@ -232,14 +263,16 @@ final class FnHotkeyTap {
             L("event tap was DISABLED by the system (\(type.rawValue)) — re-enabled")
             // Re-enabling is not enough. The key-up that would have ended the chord was delivered
             // while the tap was off, so it is gone for good, and leaving the chord latched is how
-            // the hotkey dies silently: every later press hits `guard !isDown` and is swallowed,
+            // the hotkey dies silently: the chord stays latched, later presses are swallowed,
             // while the engine sits in .listening waiting for a release that can never arrive.
             // End the chord here — a session cut short is recoverable, a dead hotkey is not.
-            if isDown {
+            disarmHold()
+            if holdActive {
                 L("tap died mid-chord — ending that session so the hotkey stays alive")
-                isDown = false
+                holdActive = false
                 fire(onRelease)
             }
+            fnDown = false
             owesKeyUp = false
             return passthrough
         }
@@ -249,39 +282,72 @@ final class FnHotkeyTap {
 
         switch type {
         case .keyDown:
+            // Any *other* key arriving while fn is down means fn is being used as the modifier it
+            // still is — fn+F3, fn+←, fn+Delete. Cancel the pending hold instead of starting a
+            // recording behind the user's back a quarter of a second later. A hold that has already
+            // started is left alone: by then they are talking.
+            if fnHeld, keyCode != spec.keyCode { disarmHold() }
             guard keyCode == spec.keyCode, fnHeld, modifiersMatch(event) else { return passthrough }
-            // Auto-repeat while you hold the key is not a second press.
             guard event.getIntegerValueField(.keyboardEventAutorepeat) == 0 else { return nil }
             owesKeyUp = true
-            guard !isDown else { return nil }
-            isDown = true
-            // The one line that separates "the tap never saw the key" from "the engine refused
-            // it". Without it, both look identical from the outside: nothing happens.
-            L("hotkey down (tap)")
-            fire(onPress)
+            // fn+Space means exactly one thing now: hands free. A hold already running becomes
+            // hands free; if none is running, one starts. Either way the pending hold is cancelled
+            // and nothing is owed, so fn coming back up afterwards must not end anything.
+            disarmHold()
+            holdActive = false
+            L("hotkey chord: \(spec.display)")
+            fire(onToggle)
             return nil
 
         case .keyUp:
             guard keyCode == spec.keyCode, owesKeyUp else { return passthrough }
             owesKeyUp = false
-            if isDown {
-                isDown = false
-                fire(onRelease)
-            }
             return nil
 
         case .flagsChanged:
-            // Letting go of fn first ends the chord. Never swallow a modifier event: eating fn
-            // would desynchronise the modifier state of every other app.
-            if isDown, !fnHeld {
-                isDown = false
-                fire(onRelease)
+            // Never swallow a modifier event: eating fn would desynchronise the modifier state of
+            // every other app on the system.
+            if fnHeld, !fnDown {
+                fnDown = true
+                armHold()
+            } else if !fnHeld, fnDown {
+                fnDown = false
+                disarmHold()
+                if holdActive {
+                    holdActive = false
+                    fire(onRelease)
+                }
             }
             return passthrough
 
         default:
             return passthrough
         }
+    }
+
+    /// fn on its own counts only once it has been held past the threshold.
+    ///
+    /// The alternative — firing on the flagsChanged that reports fn going down — turns every
+    /// accidental brush of the key into a dictation session, complete with a pill and a "没听到内容"
+    /// a second later. A key you cannot touch without starting a recording is not usable as a
+    /// modifier, and fn is still a modifier.
+    private func armHold() {
+        guard holdToTalk else { return }
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.fnDown, !self.holdActive else { return }
+                self.holdActive = true
+                L("hotkey: fn held")
+                self.fire(self.onPress)
+            }
+        }
+        holdArm = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + holdDelay, execute: work)
+    }
+
+    private func disarmHold() {
+        holdArm?.cancel()
+        holdArm = nil
     }
 
     private func modifiersMatch(_ event: CGEvent) -> Bool {

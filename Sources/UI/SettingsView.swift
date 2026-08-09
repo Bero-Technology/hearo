@@ -46,7 +46,20 @@ struct SettingsView: View {
                             presetChip(preset)
                         }
                     }
-                    caption("按住说话，松手插入。快速点一下进入免手持模式，再点一下结束。")
+                    caption(store.config.fnHoldToTalk && store.config.hotkey.usesFn
+                        ? "按住 fn 说话，松手插入。fn+空格进入免手持模式，再按一次结束。"
+                        : "按住说话，松手插入。快速点一下进入免手持模式，再点一下结束。")
+
+                    if store.config.hotkey.usesFn {
+                        Toggle("按住 fn 就能说话", isOn: Binding(
+                            get: { store.config.fnHoldToTalk },
+                            set: {
+                                store.config.fnHoldToTalk = $0
+                                HotkeyManager.shared.register(store.config.hotkey)
+                            }
+                        ))
+                        caption("关掉的话，fn 只作为组合键的一半，不会单独触发听写。如果 fn 在系统里还管着切换输入法，就把它关掉。")
+                    }
                 }
 
                 section("Soniox") {

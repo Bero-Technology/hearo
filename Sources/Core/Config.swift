@@ -202,6 +202,8 @@ struct AppConfig: Codable, Equatable {
     /// waveform alone — it answers the only question you have while speaking ("is it hearing
     /// me?"). The finished message still shows in every mode.
     var pillDetail = PillDetail.hidden
+    /// Hold fn on its own to talk; fn+Space stays hands-free.
+    var fnHoldToTalk = true
 
     var polish = false
     var polishModel = "claude-opus-5"
@@ -233,6 +235,7 @@ struct AppConfig: Codable, Equatable {
         useScreenContext = try c.decodeIfPresent(Bool.self, forKey: .useScreenContext) ?? d.useScreenContext
         learnFromEdits = try c.decodeIfPresent(Bool.self, forKey: .learnFromEdits) ?? d.learnFromEdits
         pillDetail = try c.decodeIfPresent(PillDetail.self, forKey: .pillDetail) ?? d.pillDetail
+        fnHoldToTalk = try c.decodeIfPresent(Bool.self, forKey: .fnHoldToTalk) ?? d.fnHoldToTalk
         polish = try c.decodeIfPresent(Bool.self, forKey: .polish) ?? d.polish
         polishModel = try c.decodeIfPresent(String.self, forKey: .polishModel) ?? d.polishModel
         polishMinChars = try c.decodeIfPresent(Int.self, forKey: .polishMinChars) ?? d.polishMinChars
