@@ -317,17 +317,25 @@ final class ConfigStore: ObservableObject {
                     self.suppressPersist = true
                     self.apiKey = key
                     self.suppressPersist = false
-                    // A key inherited from a previous release does need storing under this one.
-                    if adopted { self.persist(key) }
+                    // A key inherited from a previous release does need storing under this one —
+                    // and it must *replace* the old item rather than update it, or the old build's
+                    // access control comes along with it and prompts forever.
+                    if adopted { self.persist(key, reclaiming: true) }
+                    // Nothing was adopted, so the keychain already answered. The plaintext copy
+                    // left over from the file-backed era is now redundant, and a redundant copy of
+                    // an API key sitting in Application Support is just exposure.
+                    if !adopted, !key.isEmpty { SecretStore.discardLegacyFile() }
                     self.markCredentialReady()
                 }
             }
         }
     }
 
-    private func persist(_ key: String) {
+    private func persist(_ key: String, reclaiming: Bool = false) {
         DispatchQueue.global(qos: .utility).async {
-            SecretStore.write(key)
+            let stored = reclaiming ? SecretStore.reclaim(key) : SecretStore.write(key)
+            // Only once the secret is provably somewhere else does the plaintext copy go.
+            if stored, reclaiming { SecretStore.discardLegacyFile() }
         }
     }
 

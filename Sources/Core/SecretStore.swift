@@ -54,11 +54,53 @@ enum SecretStore {
         usesKeychain ? readKeychain(account: account.rawValue) : readFile(account.rawValue)
     }
 
-    static func write(_ value: String, account: Account = .soniox) {
+    @discardableResult
+    static func write(_ value: String, account: Account = .soniox) -> Bool {
         if usesKeychain {
-            writeKeychain(value, account: account.rawValue)
-        } else {
+            return writeKeychain(value, account: account.rawValue)
+        }
+        writeFile(value, account: account.rawValue)
+        return true
+    }
+
+    /// Store a secret and take ownership of the keychain item outright.
+    ///
+    /// Updating an item some *earlier* build created leaves that build's access control in place,
+    /// and that is exactly how "Hearo wants to access your keychain" comes back on every single
+    /// launch: the ACL names a code identity that no longer exists, so nobody is ever on the list
+    /// and no amount of clicking 始终允许 can put them there. Deleting first and adding fresh makes
+    /// the item belong to whoever is running now — for a signed build, to the certificate, which is
+    /// the thing that survives the next rebuild.
+    @discardableResult
+    static func reclaim(_ value: String, account: Account = .soniox) -> Bool {
+        guard usesKeychain else {
             writeFile(value, account: account.rawValue)
+            return true
+        }
+        SecItemDelete([
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: AppInfo.bundleID,
+            kSecAttrAccount as String: account.rawValue,
+        ] as CFDictionary)
+        return writeKeychain(value, account: account.rawValue)
+    }
+
+    /// Drop the plaintext copy once the secret is provably somewhere better.
+    ///
+    /// Only ever called with a keychain write that has already reported success — deleting on the
+    /// assumption that it worked is how you lose someone's API key. Removes just this account's
+    /// entry, and the file itself only when nothing is left in it.
+    static func discardLegacyFile(account: Account = .soniox) {
+        guard usesKeychain,
+              let data = try? Data(contentsOf: fileURL),
+              var object = (try? JSONSerialization.jsonObject(with: data)) as? [String: String]
+        else { return }
+        guard object.removeValue(forKey: account.rawValue) != nil else { return }
+        if object.isEmpty {
+            try? FileManager.default.removeItem(at: fileURL)
+            L("removed the plaintext credentials file — the key lives in the keychain now")
+        } else if let rest = try? JSONSerialization.data(withJSONObject: object) {
+            writePrivately(rest, to: fileURL)
         }
     }
 
@@ -129,7 +171,8 @@ enum SecretStore {
         return String(data: data, encoding: .utf8)
     }
 
-    private static func writeKeychain(_ value: String, account: String = Account.soniox.rawValue) {
+    @discardableResult
+    private static func writeKeychain(_ value: String, account: String = Account.soniox.rawValue) -> Bool {
         let identity: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: AppInfo.bundleID,
@@ -137,14 +180,17 @@ enum SecretStore {
         ]
         guard !value.isEmpty else {
             SecItemDelete(identity as CFDictionary)
-            return
+            return true
         }
         let payload: [String: Any] = [
             kSecValueData as String: Data(value.utf8),
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock,
         ]
-        if SecItemUpdate(identity as CFDictionary, payload as CFDictionary) == errSecItemNotFound {
-            SecItemAdd(identity.merging(payload) { current, _ in current } as CFDictionary, nil)
+        let updated = SecItemUpdate(identity as CFDictionary, payload as CFDictionary)
+        if updated == errSecItemNotFound {
+            return SecItemAdd(identity.merging(payload) { current, _ in current } as CFDictionary, nil)
+                == errSecSuccess
         }
+        return updated == errSecSuccess
     }
 }
