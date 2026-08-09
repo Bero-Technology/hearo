@@ -122,6 +122,15 @@ enum KeyNames {
 /// Deliberately a mode rather than a character stacked on top of the waveform. Both at once puts
 /// two readouts of the same signal side by side competing for the same glance, and the eye ends up
 /// watching neither — so picking one is the feature, not a limitation.
+/// Characters that ship in the app, addressed through the same `sidekick` field an installed kit
+/// uses. Reserved ids rather than a separate setting: "which character" stays one question with one
+/// answer, and a kit can never be shadowed by a built-in because installed kits are matched first.
+enum Builtin {
+    /// The default. Empty string so an untouched config already means "the cat".
+    static let cat = ""
+    static let girl = "builtin.girl"
+}
+
 enum PillStyle: String, Codable, CaseIterable {
     /// The default, and the one that needs nothing installed.
     case wave

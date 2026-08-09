@@ -159,8 +159,10 @@ private struct PillContainer: View {
         let height = Design.pillHeight * 2.2
         if let kit = installed.kits.first(where: { $0.id == store.config.sidekick }) {
             SidekickView(kit: kit, levels: engine.levels, height: height)
-        } else {
+        } else if store.config.sidekick == Builtin.girl {
             DrawnSidekick(levels: engine.levels, height: height)
+        } else {
+            DrawnCat(levels: engine.levels, height: height)
         }
     }
 }

@@ -246,7 +246,8 @@ struct SettingsView: View {
                             get: { store.config.sidekick },
                             set: { store.config.sidekick = $0 }
                         )) {
-                            Text("内置角色").tag("")
+                            Text("猫（内置）").tag(Builtin.cat)
+                            Text("女孩（内置）").tag(Builtin.girl)
                             ForEach(installed.kits, id: \.id) { kit in
                                 Text(kit.manifest.name).tag(kit.id)
                             }
