@@ -19,51 +19,109 @@ Mac 上按住一个键说话，松手，文字落在光标处。转写走 Soniox
 
 ## 装
 
-### 自己编（最省事，也不会被 Gatekeeper 拦）
+### 一行装完
 
 ```bash
-git clone <repo> hearo && cd hearo
-./build.sh --install        # 编译 + 装到 /Applications + 启动
+curl -fsSL https://raw.githubusercontent.com/Henry8772/hearo/main/install.sh | bash
 ```
 
-只需要 Xcode Command Line Tools（`xcode-select --install`），不需要完整 Xcode、
-不需要 Xcode 工程文件、不需要任何包管理器。macOS 14+。
+在你自己机器上编译，装进 `/Applications`，启动。只需要 Xcode Command Line Tools
+（脚本会检查，缺了就帮你唤起安装），不需要完整 Xcode、不需要工程文件、不需要包管理器。macOS 14+。
+再跑一次就是更新。
 
-本机编出来的 app 没有 quarantine 属性，双击就能开。
+**本机编出来的 app 没有 quarantine 属性，Gatekeeper 全程不参与** —— 没有「已损坏」弹窗，
+不用去系统设置点「仍要打开」。这是免签名场景下唯一真正零摩擦的路径。
 
 ### 下载现成的
 
-从 Releases 下 `Hearo-<version>-macos.zip`（CI 用 macOS runner 构建，arm64 + x86_64 通用二进制）。
+Releases 里有两个文件，都是 arm64 + x86_64 通用二进制：
 
-解压后**必须先去掉隔离属性**，否则 macOS 会说「已损坏」：
+| | |
+| --- | --- |
+| `Hearo-<version>.pkg` | 双击装进 `/Applications`，推荐 |
+| `Hearo-<version>-macos.zip` | 想自己决定放哪儿 |
+
+CI 在配了签名 secret 的情况下会出 **Developer ID 签名 + 公证 + stapled** 的包，双击就装，
+没有任何警告。没配 secret 时只出 zip，那种 zip 下载后需要：
 
 ```bash
 xattr -dr com.apple.quarantine ~/Downloads/Hearo.app
-mv ~/Downloads/Hearo.app /Applications/
 ```
 
-这不是这个 app 的问题 —— 任何从网上下载、没有花 99 美元买 Apple Developer ID 做公证
-（notarization）的 app 都是这个待遇。想去掉这一步只有一条路：拿 Developer ID 签名 + 公证，
-在 CI 里加 `xcrun notarytool submit` 即可，代码不用动。
+注意 **macOS 15 开始，右键 →「打开」这个绕过方式已经被砍了** —— 未公证的 app 只能去
+系统设置 → 隐私与安全性 → 「仍要打开」。所以要么公证，要么走上面那条本地编译的路。
 
-顺带一提，**签名不只是为了 Gatekeeper**：ad-hoc 签名每次重编译代码哈希都变，macOS 的
-权限记录（麦克风、辅助功能）和钥匙串 ACL 都认这个哈希。稳定的 Developer ID 签名才能让
-授权在版本更新之间保留下来。
-
-如果你经常改代码、烦透了每次重装都要重新授权：用一张**自签名的代码签名证书**就够了，
-不用花那 99 美元。钥匙串访问 → 证书助理 → 创建证书，类型选「代码签名」，然后：
+### 自己编（开发用）
 
 ```bash
-CODESIGN_IDENTITY="你的证书名" ./build.sh --install
+git clone https://github.com/Henry8772/hearo.git && cd hearo
+./build.sh --install     # 编译 + 装到 /Applications + 启动
+./build.sh --universal   # arm64 + x86_64
+./test.sh                # 纯逻辑自测
 ```
 
-自签名证书给出的 designated requirement 是「bundle ID + 这张证书」，不含代码哈希，
-所以重编译之后权限还在。它不解决 Gatekeeper（别人下载仍然要 `xattr`），只解决你自己的授权反复掉。
+`build.sh` 会自动挑钥匙串里的 Developer ID Application 证书；没有就 ad-hoc 签名，
+两种情况下**权限都不会因为重编译而掉**（下面细说）。`CODESIGN_IDENTITY=-` 可以强制 ad-hoc。
+
+### 出发布包
+
+```bash
+./release.sh                # 通用二进制 + Developer ID 签名 + 公证 + stapled pkg/zip
+./release.sh --no-notarize  # 只签名，跳过往苹果跑一趟
+```
+
+需要钥匙串里有 **两张**证书（是两张，不是一张）：`Developer ID Application` 签 app，
+`Developer ID Installer` 签 pkg。公证凭据一次性存进钥匙串，别写进脚本、别放环境变量：
+
+```bash
+xcrun notarytool store-credentials hearo-notary \
+  --apple-id 你的AppleID --team-id 你的TeamID --password 你的app专用密码
+```
+
+app 专用密码在 appleid.apple.com 生成。CI 走 App Store Connect API key，见下面。
 
 ## 权限
 
 - **麦克风** —— 必须，第一次启动会问。
-- **辅助功能** —— 用来合成 ⌘V 把文字送进当前 App。不给也能用，文字会停在剪贴板等你自己按 ⌘V。
+- **辅助功能** —— 用来把文字送进当前 App（先试着直接写进输入框，不行就合成 ⌘V），也是「读窗口」
+  和「学修改」两个功能的前提。
+  不给也能用，文字会停在剪贴板等你自己按 ⌘V。
+
+**授权不会因为更新或重编译而掉。** 这句话是要花力气才能成立的，值得解释一下为什么。
+
+macOS 把每一条权限记录（辅助功能、麦克风）和钥匙串 ACL 都钉在 app 的
+**designated requirement** 上。ad-hoc 签名如果不管它，designated requirement 就是**代码哈希**：
+
+```
+$ codesign -d -r- Hearo.app
+designated => cdhash H"a255fe6d31ae147f…"
+```
+
+于是每编译一次、每更新一个版本，代码哈希都变，旧授权全部作废 —— 而**路径和 bundle ID 没变**，
+所以系统设置 → 隐私与安全性 → 辅助功能里那一条还在、还是勾着的。你看到「我给了权限」，
+app 看到 `AXIsProcessTrusted() == false`，两边都没说谎，只是在说不同的构建。
+症状是听写完只显示「缺辅助功能权限 · 已复制」，文字进不了光标处。
+
+所以 `build.sh` 明确把 requirement 钉在 bundle ID 上：
+
+```bash
+codesign --sign - -r='designated => identifier "com.henryzhang.hearo"' Hearo.app
+```
+
+实测两个代码哈希不同的构建：`identifier "…"` 满足，`cdhash H"…"` 不满足 —— 前者正是
+重编译之后授权还在的原因。有 Developer ID 证书时不需要这一手，证书自带的 requirement
+是「bundle ID + 这张证书」，同样稳定，而且不像 identifier 那样能被任何声称同一个 bundle ID
+的东西满足。CI 里有一条检查专门盯着这个：requirement 里一旦重新出现 `cdhash` 就直接 fail，
+免得哪天悄悄把所有用户的授权清一遍。
+
+如果你手上还有一个**旧版本留下的**、钉在代码哈希上的授权记录，它已经不可能生效了，删掉重来：
+
+```bash
+tccutil reset Accessibility com.henryzhang.hearo
+```
+
+`./build.sh --install` 会自己检测这种情况（读被替换掉那个 app 的 requirement，
+里面有 `cdhash` 就说明是旧制度）并顺手清掉，你一般不用手动跑。
 
 ## Soniox Key 怎么放
 
@@ -173,6 +231,25 @@ Raycast / Keyboard Maestro / Stream Deck 都能这样调。
 ./build/Hearo.app/Contents/MacOS/Hearo   # 前台跑，日志直接打到 stderr
 /usr/bin/log show --predicate 'subsystem == "com.henryzhang.hearo"' --last 5m --style compact
 ```
+
+### CI 里配签名
+
+不配这些 secret，CI 照常跑、照常出 zip，只是那个 zip 用户下载后要自己 `xattr`。
+配上之后，打 tag 出来的就是签名 + 公证 + stapled 的 pkg 和 zip，代码一行不用改。
+
+| Secret | 是什么 |
+| --- | --- |
+| `MACOS_CERTIFICATES_P12` | 一个 `.p12` 的 base64，里面装着 Developer ID **Application** 和 **Installer** 两张证书 |
+| `MACOS_CERTIFICATES_PASSWORD` | 导出那个 `.p12` 时设的密码 |
+| `NOTARY_KEY_P8` | App Store Connect API key（`.p8` 文件）的 base64 |
+| `NOTARY_KEY_ID` | 那把 key 的 Key ID |
+| `NOTARY_ISSUER_ID` | App Store Connect 的 Issuer ID（一个 UUID） |
+
+导出证书：钥匙串访问里同时选中两张证书 → 右键「导出 2 项」→ `.p12`，然后
+`base64 -i certs.p12 | pbcopy`。API key 在 App Store Connect → 用户和访问 → 集成 → App Store Connect API
+里建，角色给 Developer 就够，`.p8` 只能下载一次。
+
+CI 用 API key 而不是 app 专用密码，因为 key 可以单独吊销，不牵动你的 Apple ID。
 
 ## 设计上的几个决定
 

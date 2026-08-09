@@ -9,6 +9,7 @@ struct SettingsView: View {
     /// keep claiming 未授权 forever after you granted it.
     @ObservedObject private var permissions = Permissions.shared
     @State private var keyCheck: WelcomeView.KeyCheck = .idle
+    @State private var copiedResetCommand = false
 
     private let allLanguages: [(code: String, name: String)] = [
         ("zh", "中文"), ("en", "English"), ("ja", "日本語"), ("ko", "한국어"),
@@ -268,7 +269,9 @@ struct SettingsView: View {
                             : "未授权，转写只会复制到剪贴板",
                         onFix: TextInjector.openAccessibilitySettings
                     )
-                    caption("重新编译过之后这两个可能都要重新授权。")
+                    if !permissions.accessibility, CodeSignature.grantsDieOnRebuild {
+                        staleGrantNotice
+                    }
                 }
             }
             .padding(26)
@@ -281,6 +284,51 @@ struct SettingsView: View {
         // a per-window one-second timer could not know. All that is left here is the follow-up
         // work a fresh grant unlocks.
         .onChange(of: permissions.accessibility) { _, _ in refreshStatus() }
+    }
+
+    /// The failure that looks like a lie: System Settings shows Hearo ticked, the app insists it
+    /// has no permission, and both are telling the truth about different builds.
+    private var staleGrantNotice: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("系统设置里已经勾上了，但还是不行？")
+                .font(.system(size: 12, weight: .semibold))
+            Text("""
+            那就是这个了 —— 如果那一栏还没勾上，先用上面的「打开设置」勾上就行，下面这段不用管。
+
+            这个构建是 ad-hoc 签名的，它的授权绑定在代码哈希上。每跑一次 ./build.sh 哈希都会变，\
+            旧授权就作废了 —— 而路径和 bundle ID 没变，所以系统设置里那个勾还在，看着像是给过了。\
+            把那条记录整个删掉再加回来才有用，光是关掉再打开经常不管用。
+            """)
+            .font(Design.metaFont)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 8) {
+                Text(CodeSignature.resetAccessibilityCommand)
+                    .font(.system(size: 11, design: .monospaced))
+                    .textSelection(.enabled)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 4)
+                    .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 5))
+                Button(copiedResetCommand ? "已复制" : "复制") {
+                    let pasteboard = NSPasteboard.general
+                    pasteboard.clearContents()
+                    pasteboard.setString(CodeSignature.resetAccessibilityCommand, forType: .string)
+                    copiedResetCommand = true
+                }
+                .controlSize(.small)
+            }
+            Text("跑完这条命令，再按一次热键 —— Hearo 会重新弹授权框。想一劳永逸，用 CODESIGN_IDENTITY 签名（见 README）。")
+                .font(Design.metaFont)
+                .foregroundStyle(.tertiary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(12)
+        .frame(maxWidth: 420, alignment: .leading)
+        .background(Design.warm.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
+        .overlay {
+            RoundedRectangle(cornerRadius: 8).strokeBorder(Design.warm.opacity(0.35), lineWidth: 1)
+        }
     }
 
     // MARK: - Pieces
