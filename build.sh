@@ -90,8 +90,12 @@ if [[ -z "$IDENTITY" ]]; then
   # Pick up a stable identity if the machine has one, rather than making every developer remember
   # to export a variable. Tools/setup-signing.sh creates it; without it we fall back to ad-hoc and
   # say what that costs, because "your permissions reset again" is otherwise unexplainable.
+  # By SHA-1 fingerprint, not by name. Importing a PKCS12 and then trusting the certificate leaves
+  # two identically-named certificates in the keychain, and codesign refuses a name that matches
+  # more than one: `Hearo Dev: ambiguous (matches "Hearo Dev" and "Hearo Dev")`. The fingerprint is
+  # unambiguous by construction, so nothing has to be deleted from anyone's keychain to fix it.
   IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null \
-    | sed -n 's/.*"\(Hearo Dev\)".*/\1/p' | head -1)"
+    | awk '/"Hearo Dev"/ { print $2; exit }')"
 fi
 IDENTITY="${IDENTITY:--}"
 if codesign --force --sign "$IDENTITY" --identifier "$BUNDLE_ID" "$APP" >/dev/null 2>&1; then

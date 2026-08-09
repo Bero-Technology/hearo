@@ -84,9 +84,15 @@ fi
 echo "把它标记为受信任的代码签名证书（会弹一次系统密码框）…"
 security add-trusted-cert -r trustRoot -p codeSign -k "$KEYCHAIN" "$WORK/cert.pem"
 
-if security find-identity -v -p codesigning 2>/dev/null | grep -qF "$NAME"; then
+FINGERPRINT="$(security find-identity -v -p codesigning 2>/dev/null | awk -v n="\"$NAME\"" '$0 ~ n { print $2; exit }')"
+if [[ -n "$FINGERPRINT" ]]; then
   echo
   echo "好了：$NAME"
+  echo "指纹：$FINGERPRINT"
+  # Two identically-named certificates end up in the keychain — one from the PKCS12 import, one
+  # added by add-trusted-cert — and codesign refuses an ambiguous name. Rather than deleting things
+  # out of someone's keychain, build.sh signs by fingerprint, which cannot be ambiguous.
+  echo "（钥匙串里会有两张同名证书，这是正常的；build.sh 按指纹签，不受影响）"
   echo "现在跑 ./build.sh —— 之后每次重建，辅助功能和麦克风权限都不会再掉。"
   echo "第一次签名时系统会问一次「codesign 想使用密钥」，选「始终允许」。"
 else
