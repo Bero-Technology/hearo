@@ -63,6 +63,7 @@ struct SidekickView: View {
                 .resizable()
                 .interpolation(.high)
                 .aspectRatio(contentMode: .fit)
+                .modifier(CropTo(kit.manifest.crop))
                 .offset(y: offsetY(for: layer))
                 .rotationEffect(.degrees(rotation(for: layer)), anchor: .bottom)
                 .scaleEffect(scale(for: layer), anchor: .bottom)
@@ -107,5 +108,26 @@ struct SidekickView: View {
         motion.liveliness = kit.manifest.liveliness
         motion.advance(dt: now.timeIntervalSince(lastTick), level: levels.last ?? 0)
         lastTick = now
+    }
+}
+
+
+/// Frames a region of the art instead of the whole image.
+///
+/// Applied per layer rather than to the finished character so that layered kits stay aligned:
+/// every layer is the same canvas, so cropping each one identically keeps hair on top of the head.
+private struct CropTo: ViewModifier {
+    let rect: [Double]?
+
+    init(_ rect: [Double]?) { self.rect = rect }
+
+    func body(content: Content) -> some View {
+        guard let r = rect, r.count == 4, r[2] > 0, r[3] > 0 else { return AnyView(content) }
+        let anchor = UnitPoint(x: r[0] + r[2] / 2, y: r[1] + r[3] / 2)
+        return AnyView(
+            content
+                .scaleEffect(1 / r[3], anchor: anchor)
+                .clipped()
+        )
     }
 }

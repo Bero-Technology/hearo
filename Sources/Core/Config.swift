@@ -204,6 +204,8 @@ struct AppConfig: Codable, Equatable {
     var pillDetail = PillDetail.hidden
     /// Hold fn on its own to talk; fn+Space stays hands-free.
     var fnHoldToTalk = true
+    /// Which character sits on the pill while you talk. Empty means the built-in one.
+    var sidekick = ""
 
     var polish = false
     var polishModel = "claude-opus-5"
@@ -236,6 +238,7 @@ struct AppConfig: Codable, Equatable {
         learnFromEdits = try c.decodeIfPresent(Bool.self, forKey: .learnFromEdits) ?? d.learnFromEdits
         pillDetail = try c.decodeIfPresent(PillDetail.self, forKey: .pillDetail) ?? d.pillDetail
         fnHoldToTalk = try c.decodeIfPresent(Bool.self, forKey: .fnHoldToTalk) ?? d.fnHoldToTalk
+        sidekick = try c.decodeIfPresent(String.self, forKey: .sidekick) ?? d.sidekick
         polish = try c.decodeIfPresent(Bool.self, forKey: .polish) ?? d.polish
         polishModel = try c.decodeIfPresent(String.self, forKey: .polishModel) ?? d.polishModel
         polishMinChars = try c.decodeIfPresent(Int.self, forKey: .polishMinChars) ?? d.polishMinChars

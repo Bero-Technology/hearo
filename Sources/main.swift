@@ -12,6 +12,9 @@ if CommandLine.arguments.contains("--version") {
 // a row, and without this every look costs a rebuild, a reinstall, and — because an ad-hoc
 // signature makes every build a new app to TCC — re-granting Accessibility and the microphone.
 let previewing = CommandLine.arguments.contains("--preview")
+/// `--preview 名字` renders that installed kit; bare `--preview` renders the built-in one.
+let previewKit: String? = CommandLine.arguments.firstIndex(of: "--preview")
+    .flatMap { CommandLine.arguments.indices.contains($0 + 1) ? CommandLine.arguments[$0 + 1] : nil }
 
 // Top-level code is not main-actor isolated, but it does run on the main thread — assert that
 // once here so the rest of the app can stay @MainActor without hops.
@@ -32,7 +35,7 @@ MainActor.assumeIsolated {
     app.setActivationPolicy(.accessory)
     if previewing {
         let preview = SidekickPreview()
-        preview.show()
+        preview.show(kitNamed: previewKit)
         app.run()
         exit(0)
     }

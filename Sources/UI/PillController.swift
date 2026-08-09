@@ -19,7 +19,7 @@ final class PillController {
 
     private let panelSize = NSSize(
         width: 640 + Design.panelInset * 2,
-        height: Design.pillHeight + Design.panelInset * 2
+        height: Design.pillHeight * 2.6 + Design.panelInset * 2
     )
 
     /// `.fullScreenAuxiliary` is for auxiliary windows of *your own* full-screen window; riding
@@ -127,13 +127,25 @@ private struct PillContainer: View {
     @ObservedObject var engine: DictationEngine
 
     var body: some View {
-        ZStack {
+        ZStack(alignment: .bottom) {
             if engine.phase != .idle {
-                PillView(engine: engine)
-                    .transition(.asymmetric(
-                        insertion: .scale(scale: 0.86, anchor: .bottom).combined(with: .opacity),
-                        removal: .scale(scale: 0.94, anchor: .bottom).combined(with: .opacity)
-                    ))
+                // The character and the capsule are two independent layers on purpose: the capsule
+                // keeps owning information (waveform, result), the character owns personality. It
+                // also means moving or resizing one never touches the other.
+                ZStack(alignment: .bottomLeading) {
+                    PillView(engine: engine)
+                    if let kit = SidekickStore.shared.kits.first(where: {
+                        $0.id == ConfigStore.shared.config.sidekick
+                    }) {
+                        SidekickView(kit: kit, levels: engine.levels, height: Design.pillHeight * 1.6)
+                            .offset(x: -6, y: -Design.pillHeight * 0.55)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .transition(.asymmetric(
+                    insertion: .scale(scale: 0.86, anchor: .bottom).combined(with: .opacity),
+                    removal: .scale(scale: 0.94, anchor: .bottom).combined(with: .opacity)
+                ))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

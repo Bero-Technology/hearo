@@ -11,7 +11,7 @@ import SwiftUI
 final class SidekickPreview {
     private var panel: NSPanel?
 
-    func show() {
+    func show(kitNamed name: String? = nil) {
         let size = NSSize(width: 420, height: 220)
         let panel = NSPanel(
             contentRect: NSRect(origin: .zero, size: size),
@@ -20,7 +20,11 @@ final class SidekickPreview {
             defer: false
         )
         panel.title = "Sidekick 预览"
-        panel.contentViewController = NSHostingController(rootView: PreviewContent())
+        let kit = name.flatMap { wanted in SidekickStore.shared.kits.first { $0.id == wanted || $0.manifest.name == wanted } }
+        if name != nil, kit == nil {
+            L("no sidekick named \(name ?? "") — showing the built-in one")
+        }
+        panel.contentViewController = NSHostingController(rootView: PreviewContent(kit: kit))
         // Follows you into whatever space you are in, including another app's full screen. A dev
         // preview that opens on the desktop while you are working full-screen is a preview of
         // nothing — and the same flag is what the real HUD needs, so this exercises it too.
@@ -34,6 +38,8 @@ final class SidekickPreview {
 }
 
 private struct PreviewContent: View {
+    let kit: Sidekick?
+
     /// A plausible sentence: syllables inside an overall arc, then silence. Driving the preview
     /// with noise would make the motion look better than it is — real speech has gaps, and the
     /// gaps are where a character either stays alive or turns back into a picture.
@@ -43,8 +49,15 @@ private struct PreviewContent: View {
             VStack(spacing: 14) {
                 ZStack(alignment: .bottomLeading) {
                     pill(levels)
-                    DrawnSidekick(levels: levels, height: 52)
-                        .offset(x: 10, y: -14)
+                    // A real kit when one is installed; the drawn one is only the fallback.
+                    Group {
+                        if let kit {
+                            SidekickView(kit: kit, levels: levels, height: 52)
+                        } else {
+                            DrawnSidekick(levels: levels, height: 52)
+                        }
+                    }
+                    .offset(x: 10, y: -14)
                 }
                 Text(String(format: "音量 %.2f", levels.last ?? 0))
                     .font(Design.metaFont)

@@ -50,12 +50,18 @@ struct Sidekick: Equatable, Identifiable {
 
         /// How large the character draws, as a multiple of the pill's height.
         var scale: Double = 1.0
+        /// Which part of the art to show, as fractions of the image: `[x, y, width, height]`.
+        ///
+        /// Exists because most character art in the wild is full-length, and a full-length figure
+        /// in a HUD is a person two inches tall with a four-pixel face. Rather than telling artists
+        /// their art is the wrong shape, the kit says which part of it to frame.
+        var crop: [Double]?
         /// Overall motion damping, for artists who want a calmer or livelier character without
         /// touching every layer.
         var liveliness: Double = 1.0
 
         enum CodingKeys: String, CodingKey {
-            case schema, name, author, version, license, preview, layers, scale, liveliness
+            case schema, name, author, version, license, preview, layers, scale, crop, liveliness
         }
 
         init(name: String, layers: [Layer] = []) {
@@ -76,6 +82,9 @@ struct Sidekick: Equatable, Identifiable {
             preview = try c.decodeIfPresent(String.self, forKey: .preview)
             layers = try c.decodeIfPresent([Layer].self, forKey: .layers) ?? []
             scale = try c.decodeIfPresent(Double.self, forKey: .scale) ?? 1.0
+            // Four numbers or nothing; a malformed crop shows the whole image rather than a sliver.
+            let raw = try c.decodeIfPresent([Double].self, forKey: .crop)
+            crop = (raw?.count == 4) ? raw : nil
             liveliness = try c.decodeIfPresent(Double.self, forKey: .liveliness) ?? 1.0
         }
     }
