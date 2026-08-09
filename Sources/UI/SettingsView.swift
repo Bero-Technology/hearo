@@ -5,6 +5,7 @@ import SwiftUI
 
 struct SettingsView: View {
     @ObservedObject private var store = ConfigStore.shared
+    @ObservedObject private var installed = SidekickStore.shared
     @State private var keyCheck: WelcomeView.KeyCheck = .idle
     @State private var trusted = TextInjector.isTrusted
     @State private var micGranted = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
@@ -225,6 +226,37 @@ struct SettingsView: View {
                     .labelsHidden()
                     .frame(maxWidth: 260)
                     caption("插入结果那条提示三档都会显示。")
+                }
+
+                section("听写时显示什么") {
+                    Picker("", selection: Binding(
+                        get: { store.config.pillStyle },
+                        set: { store.config.pillStyle = $0 }
+                    )) {
+                        ForEach(PillStyle.allCases, id: \.self) { style in
+                            Text(style.label).tag(style)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(maxWidth: 200)
+
+                    if store.config.pillStyle == .avatar {
+                        Picker("", selection: Binding(
+                            get: { store.config.sidekick },
+                            set: { store.config.sidekick = $0 }
+                        )) {
+                            Text("内置角色").tag("")
+                            ForEach(installed.kits, id: \.id) { kit in
+                                Text(kit.manifest.name).tag(kit.id)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(maxWidth: 260)
+                        caption("角色代替波形，跟着你的声音动。装了别人做的角色包之后会出现在这个列表里。")
+                    } else {
+                        caption("默认只有波形，不用装任何东西。")
+                    }
                 }
 
                 section("行为") {

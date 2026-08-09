@@ -68,18 +68,22 @@ private struct PreviewContent: View {
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
             let levels = Self.levels(at: context.date)
-            VStack(spacing: 0) {
-                ZStack(alignment: .bottomLeading) {
-                    pill(levels)
-                    // A real kit when one is installed; the drawn one is only the fallback.
+            // Both modes at once, because the only question worth asking of this screen is which
+            // of the two you want — and that is a comparison, not an inspection.
+            HStack(alignment: .bottom, spacing: 64) {
+                labelled("角色") {
+                    // Avatar mode shows the character and nothing else: the capsule collapses
+                    // while listening, exactly as PillView does.
                     Group {
                         if let kit {
-                            SidekickView(kit: kit, levels: levels, height: 52)
+                            SidekickView(kit: kit, levels: levels, height: Design.pillHeight * 2.2)
                         } else {
-                            DrawnSidekick(levels: levels, height: 52)
+                            DrawnSidekick(levels: levels, height: Design.pillHeight * 2.2)
                         }
                     }
-                    .offset(x: 10, y: -14)
+                }
+                labelled("波形") {
+                    pill(levels)
                 }
             }
             .frame(width: 640, height: 260, alignment: .bottom)
@@ -109,9 +113,17 @@ private struct PreviewContent: View {
         return CGFloat(min(1, syllables * (0.55 + 0.45 * sin(p * .pi))))
     }
 
+    private func labelled<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(spacing: 8) {
+            content()
+            Text(title)
+                .font(Design.metaFont)
+                .foregroundStyle(.white.opacity(0.35))
+        }
+    }
+
     private func pill(_ levels: [CGFloat]) -> some View {
         HStack(spacing: 8) {
-            Color.clear.frame(width: 52)
             Waveform(levels: levels, state: .live)
         }
         .padding(.horizontal, Design.pillPadding)

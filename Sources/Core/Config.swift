@@ -117,6 +117,25 @@ enum KeyNames {
 ///
 /// The finished message ("已插入", or the ⌘V fallback notice) is always shown regardless — that
 /// one is feedback the user has to act on, not decoration.
+/// What stands in for "I am listening": the bars, or a character that moves with your voice.
+///
+/// Deliberately a mode rather than a character stacked on top of the waveform. Both at once puts
+/// two readouts of the same signal side by side competing for the same glance, and the eye ends up
+/// watching neither — so picking one is the feature, not a limitation.
+enum PillStyle: String, Codable, CaseIterable {
+    /// The default, and the one that needs nothing installed.
+    case wave
+    /// A character replaces the bars.
+    case avatar
+
+    var label: String {
+        switch self {
+        case .wave: return "波形"
+        case .avatar: return "角色"
+        }
+    }
+}
+
 enum PillDetail: String, Codable, CaseIterable {
     /// Waveform only. The pill stays exactly as wide as the bars.
     case hidden
@@ -202,6 +221,7 @@ struct AppConfig: Codable, Equatable {
     /// waveform alone — it answers the only question you have while speaking ("is it hearing
     /// me?"). The finished message still shows in every mode.
     var pillDetail = PillDetail.hidden
+    var pillStyle = PillStyle.wave
     /// Hold fn on its own to talk; fn+Space stays hands-free.
     var fnHoldToTalk = true
     /// Which character sits on the pill while you talk. Empty means the built-in one.
@@ -237,6 +257,7 @@ struct AppConfig: Codable, Equatable {
         useScreenContext = try c.decodeIfPresent(Bool.self, forKey: .useScreenContext) ?? d.useScreenContext
         learnFromEdits = try c.decodeIfPresent(Bool.self, forKey: .learnFromEdits) ?? d.learnFromEdits
         pillDetail = try c.decodeIfPresent(PillDetail.self, forKey: .pillDetail) ?? d.pillDetail
+        pillStyle = try c.decodeIfPresent(PillStyle.self, forKey: .pillStyle) ?? d.pillStyle
         fnHoldToTalk = try c.decodeIfPresent(Bool.self, forKey: .fnHoldToTalk) ?? d.fnHoldToTalk
         sidekick = try c.decodeIfPresent(String.self, forKey: .sidekick) ?? d.sidekick
         polish = try c.decodeIfPresent(Bool.self, forKey: .polish) ?? d.polish

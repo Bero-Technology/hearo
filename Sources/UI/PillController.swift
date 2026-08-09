@@ -19,7 +19,10 @@ final class PillController {
 
     private let panelSize = NSSize(
         width: 640 + Design.panelInset * 2,
-        height: Design.pillHeight * 2.6 + Design.panelInset * 2
+        // Tall enough for the character to stand above the capsule in avatar mode. The panel is
+        // invisible and ignores the mouse, so the extra room costs nothing — and because the pill
+        // is pinned to the bottom edge, growing the panel upward never moves it on screen.
+        height: Design.pillHeight * 4 + Design.panelInset * 2
     )
 
     /// `.fullScreenAuxiliary` is for auxiliary windows of *your own* full-screen window; riding
@@ -125,6 +128,9 @@ final class PillController {
 
 private struct PillContainer: View {
     @ObservedObject var engine: DictationEngine
+    /// Observed so flipping the mode takes effect on a pill that is already on screen.
+    @ObservedObject private var store = ConfigStore.shared
+    @ObservedObject private var installed = SidekickStore.shared
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -132,15 +138,9 @@ private struct PillContainer: View {
                 // The character and the capsule are two independent layers on purpose: the capsule
                 // keeps owning information (waveform, result), the character owns personality. It
                 // also means moving or resizing one never touches the other.
-                ZStack(alignment: .bottomLeading) {
+                VStack(spacing: 5) {
+                    if store.config.pillStyle == .avatar { character }
                     PillView(engine: engine)
-                    if let kit = SidekickStore.shared.kits.first(where: {
-                        $0.id == ConfigStore.shared.config.sidekick
-                    }) {
-                        SidekickView(kit: kit, levels: engine.levels, height: Design.pillHeight * 1.6)
-                            .offset(x: -6, y: -Design.pillHeight * 0.55)
-                            .allowsHitTesting(false)
-                    }
                 }
                 .transition(.asymmetric(
                     insertion: .scale(scale: 0.86, anchor: .bottom).combined(with: .opacity),
@@ -150,5 +150,17 @@ private struct PillContainer: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .animation(Design.grow, value: engine.phase == .idle)
+    }
+
+    /// The chosen kit, or the built-in character. Falling back rather than showing nothing matters:
+    /// switching to 角色 has to produce a character on the spot, otherwise the mode reads as broken
+    /// until you have gone and found something to install — which is backwards.
+    @ViewBuilder private var character: some View {
+        let height = Design.pillHeight * 2.2
+        if let kit = installed.kits.first(where: { $0.id == store.config.sidekick }) {
+            SidekickView(kit: kit, levels: engine.levels, height: height)
+        } else {
+            DrawnSidekick(levels: engine.levels, height: height)
+        }
     }
 }

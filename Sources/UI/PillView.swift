@@ -8,6 +8,14 @@ struct PillView: View {
     @ObservedObject private var store = ConfigStore.shared
 
     var body: some View {
+        Group {
+            if showsCapsule { capsule }
+        }
+        .animation(Design.grow, value: displayText ?? "")
+        .animation(Design.snap, value: engine.phase)
+    }
+
+    private var capsule: some View {
         HStack(spacing: 8) {
             leading
             if let text = displayText {
@@ -37,8 +45,20 @@ struct PillView: View {
         }
         // Scaled to the object: a 16pt shadow under a 30pt capsule reads as a smudge.
         .shadow(color: .black.opacity(0.38), radius: 10, y: 3)
-        .animation(Design.grow, value: displayText ?? "")
-        .animation(Design.snap, value: engine.phase)
+    }
+
+    private var usesAvatar: Bool { store.config.pillStyle == .avatar }
+
+    /// In avatar mode the character *is* the "I am listening" readout, so a capsule with the
+    /// waveform taken out of it is a nub of frosted glass parked under the character for no reason.
+    /// Collapse it and let the character stand alone — it comes straight back the moment the pill
+    /// has something you actually have to read.
+    private var showsCapsule: Bool {
+        guard usesAvatar else { return true }
+        switch engine.phase {
+        case .done, .failed, .polishing: return true
+        default: return displayText != nil
+        }
     }
 
     // MARK: - Leading glyph / waveform
@@ -56,7 +76,7 @@ struct PillView: View {
                 .foregroundStyle(Design.bad)
                 .transition(.scale(scale: 0.4).combined(with: .opacity))
         case .finalizing:
-            Waveform(levels: engine.levels, state: .settling)
+            if !usesAvatar { Waveform(levels: engine.levels, state: .settling) }
         case .polishing:
             // A spinner rather than a waveform: the mic is already closed, and the bars would
             // read as "still listening".
@@ -64,9 +84,9 @@ struct PillView: View {
                 .controlSize(.small)
                 .transition(.opacity)
         case .listening:
-            Waveform(levels: engine.levels, state: .live)
+            if !usesAvatar { Waveform(levels: engine.levels, state: .live) }
         case .connecting, .idle:
-            Waveform(levels: engine.levels, state: .waking)
+            if !usesAvatar { Waveform(levels: engine.levels, state: .waking) }
         }
     }
 
