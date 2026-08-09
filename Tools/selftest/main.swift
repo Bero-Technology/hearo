@@ -201,15 +201,20 @@ print("secrets never become terms")
 
 // Everything the extractor accepts is sent to Soniox as context.terms. These are the exact
 // strings that got through before looksLikeSecret existed, taken from a real terminal screen.
+// Shape-preserving but unmistakably synthetic. Realistic-looking token literals in source are
+// scanner bait and set the wrong example in the repo that owns the secret filter — the rules
+// under test only look at prefix, length, case mix and digit count, none of which need a
+// convincing value.
 for secret in [
-    "ghp_16C7e42F292c6912E7710c838347Ae178B4a",
-    "sk_test_51H8xQ2eZvKYlo2C",
-    "sk-ant-api03-AbCdEf12",
-    "xoxb-2451",
-    "xoxp-9f2a-77bc",
-    "AKIAIOSFODNN7EXAMPLE",
-    "eyJhbGciOiJIUzI1NiIs",
-    "glpat-AbCd1234EfGh",
+    "ghp_FAKEfake0123456789",       // vendor prefix
+    "sk_test_FAKEfake0123",
+    "sk-ant-FAKEfake0123",
+    "xoxb-FAKEfake0123",
+    "AKIAFAKEFAKEFAKE",
+    "eyJFAKEfake0123",              // base64url '{"' — a JWT head
+    "glpat-FAKEfake012",
+    "Zz9Qw8Er7Ty6Ui5",             // no known prefix: caught by the random-string rule
+    "ghp_FAKEfake0123456789012345678901234567",  // and over the length cap besides
 ] {
     check("rejects \(secret.prefix(14))…", "\(TermExtractor.isPlausible(secret))", "false")
 }
@@ -233,8 +238,8 @@ for word in ["Soniox", "SonioxClient", "audio_note", "stt-rt-v5", "Convex", "Hea
 // The extractor is what the screen reader and the repo scanner both feed into, so the guard has
 // to hold on a whole screenful, not just on isolated strings.
 let screen = """
-export GITHUB_TOKEN=ghp_16C7e42F292c6912E7710c838347Ae178B4a
-Stripe: sk_test_51H8xQ2eZvKYlo2C   AWS: AKIAIOSFODNN7EXAMPLE
+export GITHUB_TOKEN=ghp_FAKEfake0123456789
+Stripe: sk_test_FAKEfake0123   AWS: AKIAFAKEFAKEFAKE   token: Zz9Qw8Er7Ty6Ui5
 We deploy SonioxClient to Convex; stt-rt-v5 handles the audio_note transcripts.
 """
 let harvested = TermExtractor.candidates(in: screen, limit: 40).map(\.term)
