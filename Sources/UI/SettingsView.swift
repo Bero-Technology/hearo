@@ -5,9 +5,10 @@ import SwiftUI
 
 struct SettingsView: View {
     @ObservedObject private var store = ConfigStore.shared
+    /// Live, not a snapshot: this window is reused between openings, so a `@State` copy would
+    /// keep claiming 未授权 forever after you granted it.
+    @ObservedObject private var permissions = Permissions.shared
     @State private var keyCheck: WelcomeView.KeyCheck = .idle
-    @State private var trusted = TextInjector.isTrusted
-    @State private var micGranted = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
 
     private let allLanguages: [(code: String, name: String)] = [
         ("zh", "中文"), ("en", "English"), ("ja", "日本語"), ("ko", "한국어"),
@@ -254,15 +255,17 @@ struct SettingsView: View {
 
                 section("权限") {
                     PermissionRow(
-                        granted: micGranted,
+                        granted: permissions.microphone,
                         title: "麦克风",
-                        detail: micGranted ? "已授权" : "未授权，无法录音",
+                        detail: permissions.microphone ? "已授权" : "未授权，无法录音",
                         onFix: openMicrophoneSettings
                     )
                     PermissionRow(
-                        granted: trusted,
+                        granted: permissions.accessibility,
                         title: "辅助功能",
-                        detail: trusted ? "已授权，可以自动插入" : "未授权，转写只会复制到剪贴板",
+                        detail: permissions.accessibility
+                            ? "已授权，可以自动插入"
+                            : "未授权，转写只会复制到剪贴板",
                         onFix: TextInjector.openAccessibilitySettings
                     )
                     caption("重新编译过之后这两个可能都要重新授权。")
@@ -273,13 +276,11 @@ struct SettingsView: View {
         .frame(width: 520, height: 620)
         .background(Color(nsColor: .windowBackgroundColor))
         .onAppear(perform: refreshStatus)
-        // Permissions are granted in another app, and the hotkey's own retry can flip its state a
-        // second later. Reading them once in onAppear meant the window could sit there insisting a
-        // permission was missing minutes after the user granted it — and then the user tries to
-        // fix something that is already fixed.
-        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
-            refreshStatus()
-        }
+        // Permissions are granted in another app, so the window has to notice on its own.
+        // Permissions.shared does the watching now — and only while this app is frontmost, which
+        // a per-window one-second timer could not know. All that is left here is the follow-up
+        // work a fresh grant unlocks.
+        .onChange(of: permissions.accessibility) { _, _ in refreshStatus() }
     }
 
     // MARK: - Pieces
@@ -429,11 +430,10 @@ struct SettingsView: View {
     }
 
     private func refreshStatus() {
-        trusted = TextInjector.isTrusted
-        micGranted = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+        permissions.refresh()
         // Re-registering once the grant lands is what turns an fn hotkey live; the manager's own
         // retry does this too, but the settings window should not be able to disagree with it.
-        if trusted, HotkeyManager.shared.problem == .needsPermission {
+        if permissions.accessibility, HotkeyManager.shared.problem == .needsPermission {
             HotkeyManager.shared.register(store.config.hotkey)
         }
     }

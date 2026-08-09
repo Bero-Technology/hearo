@@ -52,6 +52,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         applyDockIcon(ConfigStore.shared.config.showDockIcon)
         LoginItem.set(enabled: ConfigStore.shared.config.launchAtLogin)
+        Permissions.shared.startWatching()
 
         // Deliberately *not* prompting for Accessibility here. macOS's own dialog ("Open System
         // Settings" / "Deny") on every launch is a modal the user did not ask for, about a
