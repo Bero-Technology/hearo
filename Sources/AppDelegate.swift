@@ -49,6 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             .store(in: &subscriptions)
 
         LoginItem.set(enabled: ConfigStore.shared.config.launchAtLogin)
+        Permissions.shared.startWatching()
 
         if ConfigStore.shared.config.autoInsert {
             TextInjector.promptForTrustIfNeeded()

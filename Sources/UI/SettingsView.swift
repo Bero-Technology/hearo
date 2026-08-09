@@ -4,10 +4,11 @@ import SwiftUI
 
 struct SettingsView: View {
     @ObservedObject private var store = ConfigStore.shared
+    /// Live, not a snapshot: this window is reused between openings, so a `@State` copy would
+    /// keep claiming 未授权 forever after you granted it.
+    @ObservedObject private var permissions = Permissions.shared
     @State private var hotkeyStatus: String = ""
     @State private var keyCheck: WelcomeView.KeyCheck = .idle
-    @State private var trusted = TextInjector.isTrusted
-    @State private var micGranted = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
 
     private let allLanguages: [(code: String, name: String)] = [
         ("zh", "中文"), ("en", "English"), ("ja", "日本語"), ("ko", "한국어"),
@@ -150,15 +151,17 @@ struct SettingsView: View {
 
                 section("权限") {
                     PermissionRow(
-                        granted: micGranted,
+                        granted: permissions.microphone,
                         title: "麦克风",
-                        detail: micGranted ? "已授权" : "未授权，无法录音",
+                        detail: permissions.microphone ? "已授权" : "未授权，无法录音",
                         onFix: openMicrophoneSettings
                     )
                     PermissionRow(
-                        granted: trusted,
+                        granted: permissions.accessibility,
                         title: "辅助功能",
-                        detail: trusted ? "已授权，可以自动插入" : "未授权，转写只会复制到剪贴板",
+                        detail: permissions.accessibility
+                            ? "已授权，可以自动插入"
+                            : "未授权，转写只会复制到剪贴板",
                         onFix: TextInjector.openAccessibilitySettings
                     )
                     caption("重新编译过 app 之后，系统可能要求重新授权一次辅助功能。")
@@ -169,7 +172,7 @@ struct SettingsView: View {
         .frame(width: 520, height: 620)
         .background(Color(nsColor: .windowBackgroundColor))
         .onAppear {
-            refreshStatus()
+            permissions.refresh()
             hotkeyStatus = HotkeyManager.shared.isRegistered ? "" : "这个组合键被占用了，换一个"
         }
     }
@@ -270,10 +273,6 @@ struct SettingsView: View {
         hotkeyStatus = HotkeyManager.shared.isRegistered ? "" : "这个组合键被占用了，换一个"
     }
 
-    private func refreshStatus() {
-        trusted = TextInjector.isTrusted
-        micGranted = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
-    }
 }
 
 /// Login item via a LaunchAgent plist. SMAppService needs a properly signed, /Applications-resident
