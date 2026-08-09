@@ -45,6 +45,13 @@ enum Seeder {
                 walker.skipDescendants()
                 continue
             }
+            // Files whose whole job is to hold credentials. TermExtractor rejects things that
+            // *look* like keys, but not reading the file at all is the cheaper guarantee.
+            let name = url.lastPathComponent.lowercased()
+            if name.hasPrefix(".env") || name.contains("secret") || name.contains("credential")
+                || name.contains("password") || name.hasSuffix(".pem") || name.hasSuffix(".key") {
+                continue
+            }
             guard extensions.contains(url.pathExtension.lowercased()),
                   let values = try? url.resourceValues(forKeys: Set(keys)),
                   values.isRegularFile == true,

@@ -65,10 +65,49 @@ enum TermExtractor {
     }
 
     static func isPlausible(_ candidate: String) -> Bool {
-        guard candidate.count >= 3, candidate.count <= 40 else { return false }
+        // 24 rather than 40. Nothing you *say* out loud is longer than this, and 40 was wide
+        // enough to admit a whole GitHub token (they are exactly 40 characters).
+        guard candidate.count >= 3, candidate.count <= 24 else { return false }
         guard !stopwords.contains(candidate.lowercased()) else { return false }
+        guard !looksLikeSecret(candidate) else { return false }
         // Pure numbers, or anything mostly digits, are not vocabulary.
         let letters = candidate.filter(\.isLetter).count
         return letters >= 2
+    }
+
+    /// Whether a candidate looks like a credential rather than a word.
+    ///
+    /// This is the boundary that was missing. Everything upstream — reading the focused window,
+    /// scanning your repos — feeds candidates into `context.terms`, which is sent to Soniox. The
+    /// extractor's patterns are tuned to find identifiers, and an API key *is* an identifier by
+    /// shape: `[A-Za-z][A-Za-z0-9]*([._-][A-Za-z0-9]+)+` matches `ghp_16C7…` as readily as it
+    /// matches `audio_note`. Length and a stopword list cannot tell those apart.
+    ///
+    /// Two independent tests, because prefixes are a moving target and entropy alone is fuzzy:
+    /// a known-prefix list for the credentials that announce themselves, and a "this is random,
+    /// not a word" check for the ones that do not.
+    static func looksLikeSecret(_ candidate: String) -> Bool {
+        let lower = candidate.lowercased()
+        // Vendor prefixes. Not exhaustive by construction — that is what the entropy test is for.
+        let prefixes = [
+            "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_",  // GitHub
+            "sk-", "sk_", "pk_", "rk_",                             // OpenAI / Stripe style
+            "xox", "slack-",                                        // Slack
+            "akia", "asia",                                         // AWS
+            "aiza", "ya29.",                                        // Google
+            "eyj",                                                  // base64url '{"' — a JWT head
+            "bearer", "hf_", "glpat-", "npm_", "dckr_pat_", "shpat_",
+        ]
+        if prefixes.contains(where: { lower.hasPrefix($0) }) { return true }
+
+        // No word mixes cases and digits across a long span. `stt-rt-v5`, `audio_note` and
+        // `SonioxClient` all stay well under these thresholds; a random token does not.
+        let letters = candidate.filter(\.isLetter)
+        let digits = candidate.filter(\.isNumber)
+        guard candidate.count >= 12, digits.count >= 3 else { return false }
+        let hasUpper = letters.contains { $0.isUppercase }
+        let hasLower = letters.contains { $0.isLowercase }
+        // Mixed case *and* several digits *and* long: that is a key, not something you dictate.
+        return hasUpper && hasLower
     }
 }

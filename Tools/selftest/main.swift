@@ -197,6 +197,55 @@ check("function keys are recognised",
       "\(KeyNames.isFunctionKey(UInt32(kVK_LeftArrow)))/\(KeyNames.isFunctionKey(UInt32(kVK_F5)))/\(KeyNames.isFunctionKey(UInt32(kVK_Space)))",
       "true/true/false")
 
+print("secrets never become terms")
+
+// Everything the extractor accepts is sent to Soniox as context.terms. These are the exact
+// strings that got through before looksLikeSecret existed, taken from a real terminal screen.
+for secret in [
+    "ghp_16C7e42F292c6912E7710c838347Ae178B4a",
+    "sk_test_51H8xQ2eZvKYlo2C",
+    "sk-ant-api03-AbCdEf12",
+    "xoxb-2451",
+    "xoxp-9f2a-77bc",
+    "AKIAIOSFODNN7EXAMPLE",
+    "eyJhbGciOiJIUzI1NiIs",
+    "glpat-AbCd1234EfGh",
+] {
+    check("rejects \(secret.prefix(14))…", "\(TermExtractor.isPlausible(secret))", "false")
+}
+
+// A known gap, pinned deliberately. A human-chosen password made of real words has the same shape
+// as a compound identifier — "Hunter2Password9xK" is indistinguishable from "PostgreSQL14Server"
+// or "MacBookPro16" by length, case mix and digit count. Tightening the thresholds until this
+// fails would start rejecting the exact identifiers this feature exists to capture. Passwords on
+// screen need a different defence (skipping secure fields), not a looser shape rule — do not
+// "fix" this by loosening looksLikeSecret.
+check("a word-shaped password is NOT caught by shape alone (known gap)",
+      "\(TermExtractor.isPlausible("Hunter2Password9xK"))",
+      "true")
+
+// …while the words this feature exists to catch still get through.
+for word in ["Soniox", "SonioxClient", "audio_note", "stt-rt-v5", "Convex", "Hearo",
+             "TCC", "PCM", "Cloudflare", "claude-opus-5", "NSPasteboard", "Henry"] {
+    check("keeps \(word)", "\(TermExtractor.isPlausible(word))", "true")
+}
+
+// The extractor is what the screen reader and the repo scanner both feed into, so the guard has
+// to hold on a whole screenful, not just on isolated strings.
+let screen = """
+export GITHUB_TOKEN=ghp_16C7e42F292c6912E7710c838347Ae178B4a
+Stripe: sk_test_51H8xQ2eZvKYlo2C   AWS: AKIAIOSFODNN7EXAMPLE
+We deploy SonioxClient to Convex; stt-rt-v5 handles the audio_note transcripts.
+"""
+let harvested = TermExtractor.candidates(in: screen, limit: 40).map(\.term)
+check("no secret survives a screen harvest",
+      harvested.contains { TermExtractor.looksLikeSecret($0) } ? "leaked: \(harvested)" : "clean",
+      "clean")
+check("the real terms still survive it",
+      harvested.contains("SonioxClient") && harvested.contains("Convex")
+        && harvested.contains("stt-rt-v5") && harvested.contains("audio_note") ? "yes" : "no: \(harvested)",
+      "yes")
+
 print("polish guards")
 
 // The polished text goes straight into the user's document, so every one of these is a case
