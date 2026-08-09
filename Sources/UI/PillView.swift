@@ -8,7 +8,7 @@ struct PillView: View {
     @ObservedObject private var store = ConfigStore.shared
 
     var body: some View {
-        HStack(spacing: 9) {
+        HStack(spacing: 8) {
             leading
             if let text = displayText {
                 transcriptText(text)
@@ -35,7 +35,8 @@ struct PillView: View {
             Capsule(style: .continuous)
                 .strokeBorder(Color.white.opacity(0.11), lineWidth: 0.8)
         }
-        .shadow(color: .black.opacity(0.42), radius: 16, y: 6)
+        // Scaled to the object: a 16pt shadow under a 30pt capsule reads as a smudge.
+        .shadow(color: .black.opacity(0.38), radius: 10, y: 3)
         .animation(Design.grow, value: displayText ?? "")
         .animation(Design.snap, value: engine.phase)
     }

@@ -77,9 +77,20 @@ final class DictationEngine: ObservableObject {
             NotificationCenter.default.post(name: .hearoOpenSettings, object: nil)
             return
         }
-        guard capture.hasPermission else {
-            fail("需要麦克风权限")
+        // "Not asked yet" and "you said no" are different situations and need different words.
+        // Reporting the first as 需要麦克风权限 sends people to System Settings to fix something
+        // that is only waiting for them to answer the dialog already on their screen — which is
+        // what every dictation does right after a rebuild, since an ad-hoc signature makes each
+        // build a new app as far as TCC is concerned.
+        switch capture.permission {
+        case .authorized:
+            break
+        case .notDetermined:
             capture.requestPermission { _ in }
+            fail("请在弹出的框里允许麦克风")
+            return
+        default:
+            fail("麦克风被拒绝 · 去系统设置里打开")
             return
         }
 

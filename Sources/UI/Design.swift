@@ -8,18 +8,26 @@ import SwiftUI
 enum Design {
     // Waveform: a scrolling shift register rather than a symmetric meter, so the bars
     // encode *time* as well as level — you can see the sentence you just said.
-    static let barCount = 30
-    static let barWidth: CGFloat = 2
-    static let barGap: CGFloat = 2.5
-    static let barMaxHeight: CGFloat = 20
+    //
+    // Sized to read as one object rather than as an instrument. 30 bars over 132pt looked like a
+    // spectrum analyser; 20 over 78pt reads as a single gesture, which is all it has to say.
+    // Gap wider than the bar. At equal width and gap the row reads as a barcode — a solid
+    // hatched block — instead of as a wave; fewer, chunkier, airier bars read as one moving
+    // thing. The cost is history: 16 bars is about 0.7s of it.
+    static let barCount = 16
+    static let barWidth: CGFloat = 2.5
+    static let barGap: CGFloat = 3
+    static let barMaxHeight: CGFloat = 13
     static var waveformWidth: CGFloat { CGFloat(barCount) * barWidth + CGFloat(barCount - 1) * barGap }
 
-    static let pillHeight: CGFloat = 42
-    static let pillPadding: CGFloat = 13
+    static let pillHeight: CGFloat = 30
+    static let pillPadding: CGFloat = 12
     /// Transparent room around the pill inside the panel, for the shadow and for growth.
     static let panelInset: CGFloat = 30
     static let textMaxWidth: CGFloat = 380
-    static let panelBottomMargin: CGFloat = 92
+    /// Low, the way every system HUD sits. At 92 the pill floated in the middle of nothing;
+    /// close to the bottom edge it reads as chrome belonging to the screen.
+    static let panelBottomMargin: CGFloat = 40
 
     // Warm, single-hue-family accent. Amber -> coral reads as "live" without the
     // red-alert connotation of pure red.
@@ -33,8 +41,8 @@ enum Design {
         LinearGradient(colors: [warm, hot], startPoint: .leading, endPoint: .trailing)
     }
 
-    static let bodyFont = Font.system(size: 13, weight: .medium, design: .rounded)
-    static let statusFont = Font.system(size: 12.5, weight: .semibold, design: .rounded)
+    static let bodyFont = Font.system(size: 12, weight: .medium, design: .rounded)
+    static let statusFont = Font.system(size: 11.5, weight: .semibold, design: .rounded)
     static let metaFont = Font.system(size: 11, weight: .medium, design: .rounded)
 
     static let grow = Animation.spring(response: 0.34, dampingFraction: 0.80)

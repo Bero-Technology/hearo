@@ -38,7 +38,8 @@ final class AudioCapture {
         }
     }
 
-    var hasPermission: Bool { AVCaptureDevice.authorizationStatus(for: .audio) == .authorized }
+    var permission: AVAuthorizationStatus { AVCaptureDevice.authorizationStatus(for: .audio) }
+    var hasPermission: Bool { permission == .authorized }
 
     func prewarm() {
         buildGraph()
