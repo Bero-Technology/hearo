@@ -107,7 +107,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             return
         }
-        guard engine.phase != .finalizing else { return }
+        // No second guard here. begin() already refuses anything that is not idle/done/failed,
+        // and it says so; this line refused .finalizing a beat earlier and in total silence, so a
+        // press landing within the 2.5s finalize window produced no pill, no sound and no log —
+        // indistinguishable from the hotkey never firing at all. One decision, one place, out loud.
         pressedAt = Date()
         engine.begin(mode: .hold)
     }

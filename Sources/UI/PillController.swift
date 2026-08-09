@@ -22,17 +22,17 @@ final class PillController {
         height: Design.pillHeight + Design.panelInset * 2
     )
 
-    /// Both flags, deliberately.
+    /// `.fullScreenAuxiliary` is for auxiliary windows of *your own* full-screen window; riding
+    /// along into whatever space the user is in is what `.canJoinAllSpaces` says, and an A/B
+    /// against the previous build inside a real full-screen space showed it is already enough —
+    /// both builds put the panel on screen there. Adding the second flag was me fixing a cause I
+    /// had not established.
     ///
-    /// `.canJoinAllSpaces` alone was enough while the app was an accessory. It stopped being enough
-    /// the moment the Dock icon setting turned it into a regular app: the panel kept existing at
-    /// the right size and the right place, was simply never on screen, and dictation carried on
-    /// working perfectly behind it — so the only symptom was "the waveform doesn't show", with
-    /// nothing anywhere saying why. `.fullScreenAuxiliary` is what lets a regular app's window
-    /// ride along into a full-screen space. Asking for both is not redundant; it is the difference
-    /// between the two activation policies, and this app switches between them at runtime.
+    /// Re-asserted on every show all the same: the panel is built before `applyDockIcon` flips the
+    /// app between .accessory and .regular, and behaviour that depends on which of two unrelated
+    /// settings landed first is behaviour that works until the day it doesn't.
     private static let followsYouEverywhere: NSWindow.CollectionBehavior =
-        [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .stationary]
+        [.canJoinAllSpaces, .ignoresCycle, .stationary]
 
     private init() {}
 
