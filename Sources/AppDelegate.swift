@@ -52,9 +52,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         applyDockIcon(ConfigStore.shared.config.showDockIcon)
         LoginItem.set(enabled: ConfigStore.shared.config.launchAtLogin)
 
-        if ConfigStore.shared.config.autoInsert {
-            TextInjector.promptForTrustIfNeeded()
-        }
+        // Deliberately *not* prompting for Accessibility here. macOS's own dialog ("Open System
+        // Settings" / "Deny") on every launch is a modal the user did not ask for, about a
+        // permission the app works without — dictation still reaches the clipboard. The prompt
+        // now happens only where it is the answer to something the user just did: the first
+        // insert that could not land, or the 去授权 button in settings.
 
         // Wait for the keychain to actually answer before deciding this is a first run,
         // otherwise onboarding flashes up in front of people who are already set up.

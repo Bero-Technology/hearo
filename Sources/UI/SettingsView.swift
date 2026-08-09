@@ -5,7 +5,6 @@ import SwiftUI
 
 struct SettingsView: View {
     @ObservedObject private var store = ConfigStore.shared
-    @State private var hotkeyStatus: String = ""
     @State private var keyCheck: WelcomeView.KeyCheck = .idle
     @State private var trusted = TextInjector.isTrusted
     @State private var micGranted = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
@@ -17,7 +16,7 @@ struct SettingsView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
+            VStack(alignment: .leading, spacing: 28) {
                 title
 
                 section("快捷键") {
@@ -27,14 +26,17 @@ struct SettingsView: View {
                             set: { store.config.hotkey = $0; register() }
                         ))
                         .frame(width: 128, height: 24)
-                        if !hotkeyStatus.isEmpty {
-                            Label(hotkeyStatus, systemImage: "exclamationmark.triangle.fill")
+                        // A missing prerequisite is not an error. A red triangle here reads as
+                        // "something broke", which is exactly the wrong message for "this combo
+                        // needs one permission you have not given yet".
+                        if let problem = HotkeyManager.shared.problem {
+                            Text(problem.message)
                                 .font(Design.metaFont)
-                                .foregroundStyle(Design.bad)
-                        }
-                        if HotkeyManager.shared.problem == .needsPermission {
-                            Button("去授权", action: TextInjector.openAccessibilitySettings)
-                                .controlSize(.small)
+                                .foregroundStyle(.secondary)
+                            if problem == .needsPermission {
+                                Button("授权", action: requestTrust)
+                                    .controlSize(.small)
+                            }
                         }
                     }
                     // One click, because macOS itself swallows some chords before a recorder view
@@ -45,9 +47,6 @@ struct SettingsView: View {
                         }
                     }
                     caption("按住说话，松手插入。快速点一下进入免手持模式，再点一下结束。")
-                    if store.config.hotkey.usesFn {
-                        caption("fn 组合键走的是事件拦截（Carbon 没有 fn 修饰位），需要辅助功能权限，授权后立即生效。")
-                    }
                 }
 
                 section("Soniox") {
@@ -74,7 +73,7 @@ struct SettingsView: View {
                     }
                     .pickerStyle(.segmented)
                     .frame(maxWidth: 220)
-                    caption("Key 存在\(SecretStore.backendDescription)。ad-hoc 签名的构建用文件，因为钥匙串的授权框会卡住读取；用 CODESIGN_IDENTITY 签过之后会自动切到钥匙串。")
+                    caption("存在\(SecretStore.backendDescription)。")
                 }
 
                 section("自建 Token 端点（可选）") {
@@ -84,7 +83,7 @@ struct SettingsView: View {
                     ))
                     .textFieldStyle(.roundedBorder)
                     .frame(maxWidth: 380)
-                    caption("填了就优先用它：每次听写前 POST 一次，拿一把短期 Key，本机不存长期密钥。返回 `{\"apiKey\": \"…\"}` 即可 —— audio_note 的 /api/soniox-token 就是这个形状。")
+                    caption("填了就优先用它：每次听写前换一把短期 Key，本机不存长期密钥。")
                 }
 
                 section("语言") {
@@ -94,7 +93,7 @@ struct SettingsView: View {
                         }
                     }
                     .frame(maxWidth: 420, alignment: .leading)
-                    caption("选中的语言可以在一句话里混说，Soniox 会自动切换。")
+                    caption("选中的可以在一句话里混说。")
                 }
 
                 section("词汇表") {
@@ -106,7 +105,7 @@ struct SettingsView: View {
                             .font(Design.metaFont)
                             .foregroundStyle(.secondary)
                     }
-                    caption("人名、产品名、变量名、行话。听写前作为 context 发给 Soniox，让它在解码时就往这些词上靠 —— 从源头修，不是事后改。可以从你自己的文件或听写历史里批量扫出来。")
+                    caption("人名、产品名、变量名、行话。听写前发给 Soniox，让它解码时就往这些词上靠。")
                 }
 
                 section("常错修正") {
@@ -133,7 +132,7 @@ struct SettingsView: View {
                         store.config.corrections.append(Correction())
                     }
                     .controlSize(.small)
-                    caption("兜住漏网的那些。插入前直接替换，英文按整词匹配、中文按子串匹配，不区分大小写。右边那个词会自动进词汇表，所以 Soniox 会慢慢不再听错。")
+                    caption("兜住词汇表漏掉的。右边那个词会自动进词汇表，所以它会慢慢不再听错。")
                 }
 
                 section("背景说明（可选）") {
@@ -145,7 +144,7 @@ struct SettingsView: View {
                     .frame(maxWidth: 380, minHeight: 60, maxHeight: 100)
                     .padding(4)
                     .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
-                    caption("一两句话说明你平时在聊什么，比如「在做 Mac 听写工具，常提 Soniox、Convex、Cloudflare Workers」。比词汇表弱，但能帮上下文消歧。")
+                    caption("一两句话说明你平时在聊什么。比词汇表弱，用来消歧。")
                 }
 
                 section("说话方式的纠正（可选）") {
@@ -167,9 +166,9 @@ struct SettingsView: View {
                         }
                         .pickerStyle(.segmented)
                         .frame(maxWidth: 280)
-                        caption("越往右越快越便宜。整理这件事不难，Haiku 4.5 通常就够，Opus 5 在中英混说和长句改口上更稳。")
+                        caption("越往右越快越便宜。")
                     }
-                    caption("「我需要两个，啊不对，其实一个就够了」→「我需要一个」。松手后多一次网络往返（约 0.5–1.5 秒），所以默认关。**这一段文字会发给 Anthropic** —— 转写本来只经过 Soniox，开了这个就多一家。任何异常（超时、被拒、模型跑偏）都会原样插入未整理的转写，不会丢字。")
+                    caption("「我需要两个，啊不对，其实一个就够了」→「我需要一个」。松手后多一次网络往返，而且这段文字会发给 Anthropic —— 所以默认关。出任何问题都会原样插入未整理的转写。")
                 }
 
                 section("听写时的浮窗") {
@@ -184,7 +183,7 @@ struct SettingsView: View {
                     .pickerStyle(.segmented)
                     .labelsHidden()
                     .frame(maxWidth: 260)
-                    caption("「露一点」只留一小段刚说完的话，浮窗尺寸基本不变；「完整」会跟着句子长大到一整行。插入结果那条提示（已插入 / 需要你按 ⌘V）三档都会显示 —— 那是要你看的。")
+                    caption("插入结果那条提示三档都会显示。")
                 }
 
                 section("行为") {
@@ -204,7 +203,7 @@ struct SettingsView: View {
                         get: { store.config.showDockIcon },
                         set: { store.config.showDockIcon = $0; dockIcon(show: $0) }
                     ))
-                    caption("默认只在菜单栏。但菜单栏满了的时候 macOS 会**静默丢掉**第三方图标 —— 不警告、也不给个溢出入口 —— 这个 app 就彻底没有入口了。开着 Dock 图标是一条稳的回路；任何时候在终端跑 `open -a Hearo` 也能把这个设置窗口叫出来。")
+                    caption("菜单栏满了时 macOS 会静默丢掉第三方图标，那时 Dock 图标是唯一入口。终端里 open -a Hearo 也能叫出这个窗口。")
                 }
 
                 section("权限") {
@@ -220,16 +219,20 @@ struct SettingsView: View {
                         detail: trusted ? "已授权，可以自动插入" : "未授权，转写只会复制到剪贴板",
                         onFix: TextInjector.openAccessibilitySettings
                     )
-                    caption("重新编译过 app 之后，系统可能要求重新授权一次辅助功能。")
+                    caption("重新编译过之后这两个可能都要重新授权。")
                 }
             }
             .padding(26)
         }
         .frame(width: 520, height: 620)
         .background(Color(nsColor: .windowBackgroundColor))
-        .onAppear {
+        .onAppear(perform: refreshStatus)
+        // Permissions are granted in another app, and the hotkey's own retry can flip its state a
+        // second later. Reading them once in onAppear meant the window could sit there insisting a
+        // permission was missing minutes after the user granted it — and then the user tries to
+        // fix something that is already fixed.
+        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
             refreshStatus()
-            hotkeyStatus = HotkeyManager.shared.problem?.message ?? ""
         }
     }
 
@@ -359,12 +362,24 @@ struct SettingsView: View {
 
     private func register() {
         HotkeyManager.shared.register(store.config.hotkey)
-        hotkeyStatus = HotkeyManager.shared.problem?.message ?? ""
+        refreshStatus()
+    }
+
+    /// Asking is the point of the button, so this is the one place the system dialog is warranted.
+    /// Falls back to opening the pane directly once macOS has stopped offering the dialog.
+    private func requestTrust() {
+        TextInjector.promptForTrustIfNeeded()
+        TextInjector.openAccessibilitySettings()
     }
 
     private func refreshStatus() {
         trusted = TextInjector.isTrusted
         micGranted = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+        // Re-registering once the grant lands is what turns an fn hotkey live; the manager's own
+        // retry does this too, but the settings window should not be able to disagree with it.
+        if trusted, HotkeyManager.shared.problem == .needsPermission {
+            HotkeyManager.shared.register(store.config.hotkey)
+        }
     }
 }
 
