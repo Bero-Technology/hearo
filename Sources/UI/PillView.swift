@@ -80,6 +80,9 @@ struct PillView: View {
             // ⌘V yourself. Hiding it to keep the pill small would hide the one thing you must read.
             return engine.message
         case .connecting, .listening, .finalizing, .polishing:
+            // A refused press answers here, ahead of the transcript and regardless of the detail
+            // setting: it is the one thing on this pill the user is waiting for an answer to.
+            if !engine.message.isEmpty { return engine.message }
             guard detail != .hidden else { return nil }
             let text = engine.transcript
             return text.isEmpty ? nil : text
@@ -101,6 +104,12 @@ struct PillView: View {
                 .font(Design.statusFont)
                 .foregroundStyle(.white.opacity(0.9))
         default:
+            if !engine.message.isEmpty {
+                // Dimmer than a result and dimmer than the transcript. This is an aside, not news.
+                Text(engine.message)
+                    .font(Design.statusFont)
+                    .foregroundStyle(.white.opacity(0.62))
+            } else {
             // Confirmed tokens at full strength, the still-changing tail dimmed: the pill
             // shows you what the model has actually committed to.
             (Text(engine.finalText).foregroundColor(.white.opacity(0.95))
@@ -111,6 +120,7 @@ struct PillView: View {
                 // `.glimpse` width is almost immediately, and is the point.
                 .truncationMode(.head)
                 .frame(maxWidth: detail.textWidth, alignment: .trailing)
+            }
         }
     }
 }

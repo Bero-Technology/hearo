@@ -46,6 +46,7 @@ final class DictationEngine: ObservableObject {
     private var targetApp: String?
     private var finalizeTimeout: DispatchWorkItem?
     private var autoHide: DispatchWorkItem?
+    private var nudgeClear: DispatchWorkItem?
 
     // MARK: - Setup
 
@@ -71,6 +72,7 @@ final class DictationEngine: ObservableObject {
         // with no pill, no sound and no log line. Whether the key even arrived was unknowable.
         guard phase == .idle || phase == .done || phase == .failed else {
             L("hotkey ignored — still \(phase)")
+            nudge(phase == .polishing ? "正在整理…" : "正在收尾…")
             return
         }
         L("hotkey \(mode == .hold ? "held" : "tapped")")
@@ -350,6 +352,23 @@ final class DictationEngine: ObservableObject {
         scheduleHide(after: 2.4)
     }
 
+    /// Answer a press we cannot act on.
+    ///
+    /// The pill is already on screen with a settling waveform, so a refusal and a hotkey that never
+    /// fired look exactly alike from the outside — which is precisely why this one stayed invisible
+    /// for so long. It clears itself: a stale "正在收尾…" sitting over a finished session would be a
+    /// worse lie than saying nothing.
+    private func nudge(_ text: String) {
+        message = text
+        nudgeClear?.cancel()
+        let clear = DispatchWorkItem { [weak self] in
+            guard let self, self.message == text else { return }
+            self.message = ""
+        }
+        nudgeClear = clear
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: clear)
+    }
+
     private func reset() {
         cancelPendingWork()
         phase = .idle
@@ -371,6 +390,8 @@ final class DictationEngine: ObservableObject {
         finalizeTimeout = nil
         autoHide?.cancel()
         autoHide = nil
+        nudgeClear?.cancel()
+        nudgeClear = nil
     }
 
     private func push(level: CGFloat) {
