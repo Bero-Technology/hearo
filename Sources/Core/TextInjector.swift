@@ -67,9 +67,23 @@ enum TextInjector {
         let field = focusedEditableElement()
         // Read the field *before* writing, so "did this land" is answerable afterwards.
         let baseline = field.flatMap(value(of:))
+        let target = bundleID(of: field)
 
         // Preferred: write into the field itself. No clipboard involved, nothing to restore,
         // no synthetic keystroke that another app might interpret differently.
+        //
+        // Skipped entirely for apps already caught lying: proving the write did nothing means
+        // polling the value for ~90ms, and that cost was being paid on every single insert because
+        // nothing remembered the answer from last time.
+        if let target, InsertRoute.lies(target) {
+            pasteViaClipboard(text) { pastedOK in
+                guard let field, let baseline else { return }
+                let landed = pastedOK || valueChanged(field, from: baseline)
+                onSettled?(landed ? .pasted : .clipboardOnly(.notAccepted))
+            }
+            return .pasted
+        }
+
         if let field, setSelectedText(field, to: text) {
             guard let baseline else {
                 // The element does not expose its value, so there is nothing to compare against.
@@ -77,11 +91,16 @@ enum TextInjector {
                 return .inserted
             }
             if valueChanged(field, from: baseline) {
+                // An app that used to lie and now tells the truth gets its route back. Apps do gain
+                // a working accessibility tree between versions, and a permanent verdict would keep
+                // punishing one that has been fixed.
+                if let target { InsertRoute.clear(target) }
                 return .inserted
             }
             // Chromium accepts the write, returns success, and does nothing with it. The API told
             // us it worked; the field says otherwise, and the field is the one that matters.
             L("direct write reported success but the field never changed — falling through to ⌘V")
+            if let target { InsertRoute.remember(target) }
         }
 
         // Either the element refuses a direct write (terminals, some web views), we could not
@@ -116,6 +135,20 @@ enum TextInjector {
             Thread.sleep(forTimeInterval: 0.015)
         }
         return false
+    }
+
+    /// Which app owns the field we are about to write into.
+    ///
+    /// From the element's own pid rather than `frontmostApplication`: by delivery time the front
+    /// app is *usually* still the target, and "usually" is how you end up remembering a verdict
+    /// against the wrong app.
+    private static func bundleID(of element: AXUIElement?) -> String? {
+        guard let element else {
+            return NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        }
+        var pid: pid_t = 0
+        guard AXUIElementGetPid(element, &pid) == .success else { return nil }
+        return NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
     }
 
     private static func value(of element: AXUIElement) -> String? {

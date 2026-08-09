@@ -332,4 +332,19 @@ check("text is found past a leading thinking block",
       "我需要一个")
 
 print(failures == 0 ? "\nall good" : "\n\(failures) failing")
+print("insert routes")
+
+// A verdict that never expires keeps punishing an app that has since been fixed; one that expires
+// too eagerly makes every session pay the ~90ms probe again. Both edges are worth pinning.
+let caught = Date(timeIntervalSince1970: 1_000_000)
+func stale(_ days: Double) -> String {
+    InsertRoute.isStale(caught: caught, now: caught.addingTimeInterval(days * 24 * 3600))
+        ? "stale" : "fresh"
+}
+check("a verdict from an hour ago still stands", stale(1.0 / 24), "fresh")
+check("still standing the next working day", stale(1), "fresh")
+check("still standing after a week", stale(7), "fresh")
+check("retested after a fortnight", stale(14), "stale")
+check("retested well after", stale(30), "stale")
+
 exit(failures == 0 ? 0 : 1)
