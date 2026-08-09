@@ -197,6 +197,30 @@ check("function keys are recognised",
       "\(KeyNames.isFunctionKey(UInt32(kVK_LeftArrow)))/\(KeyNames.isFunctionKey(UInt32(kVK_F5)))/\(KeyNames.isFunctionKey(UInt32(kVK_Space)))",
       "true/true/false")
 
+print("reconnect keeps words without duplicating them")
+
+// A socket that drops mid-sentence gets reconnected, and the new Soniox session starts with an
+// empty transcript — so whatever the dead one had confirmed must be carried across. The partial
+// tail must NOT be, because the audio behind it is still buffered and about to be transcribed
+// again. Getting this backwards inserts the middle of the sentence twice.
+check("finalised text carries across a drop",
+      SonioxClient.carryOver(carried: "", final: "我需要两个", partial: "啊不"),
+      "我需要两个")
+
+check("the unfinalised tail is dropped, not duplicated",
+      SonioxClient.carryOver(carried: "其次是", final: "我觉得", partial: "我觉"),
+      "其次是我觉得")
+
+check("a second drop accumulates rather than replaces",
+      SonioxClient.carryOver(
+        carried: SonioxClient.carryOver(carried: "", final: "第一段", partial: "第"),
+        final: "第二段", partial: ""),
+      "第一段第二段")
+
+check("a drop before anything was confirmed carries nothing",
+      SonioxClient.carryOver(carried: "", final: "", partial: "半个字"),
+      "")
+
 print("secrets never become terms")
 
 // Everything the extractor accepts is sent to Soniox as context.terms. These are the exact
