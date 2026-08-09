@@ -6,11 +6,19 @@ if CommandLine.arguments.contains("--version") {
     exit(0)
 }
 
+// Shows the HUD driven by a synthetic voice, with no microphone, no socket and no permissions.
+//
+// Worth the twenty lines it costs: tuning how a character moves means looking at it many times in
+// a row, and without this every look costs a rebuild, a reinstall, and — because an ad-hoc
+// signature makes every build a new app to TCC — re-granting Accessibility and the microphone.
+let previewing = CommandLine.arguments.contains("--preview")
+
 // Top-level code is not main-actor isolated, but it does run on the main thread — assert that
 // once here so the rest of the app can stay @MainActor without hops.
 MainActor.assumeIsolated {
-    // A second copy would register a competing global hotkey and fight over the mic.
-    let others = NSRunningApplication.runningApplications(withBundleIdentifier: AppInfo.bundleID)
+    // A second copy would register a competing global hotkey and fight over the mic. A preview is
+    // neither, so it is allowed alongside the real one.
+    let others = previewing ? [] : NSRunningApplication.runningApplications(withBundleIdentifier: AppInfo.bundleID)
         .filter { $0 != NSRunningApplication.current }
     if let existing = others.first {
         L("already running (pid \(existing.processIdentifier)) — exiting")
@@ -22,6 +30,12 @@ MainActor.assumeIsolated {
     // are dictating into.
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
+    if previewing {
+        let preview = SidekickPreview()
+        preview.show()
+        app.run()
+        exit(0)
+    }
     let delegate = AppDelegate()
     app.delegate = delegate
     app.run()
