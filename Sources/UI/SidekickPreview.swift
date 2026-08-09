@@ -10,16 +10,24 @@ import SwiftUI
 @MainActor
 final class SidekickPreview {
     private var panel: NSPanel?
+    private var escapeMonitor: Any?
 
     func show(kitNamed name: String? = nil) {
-        let size = NSSize(width: 420, height: 220)
+        // Deliberately the real HUD rather than a window with a picture of it: position, level,
+        // transparency and scale are exactly what ships, so what you look at is what you get.
+        let size = NSSize(width: 640, height: 260)
         let panel = NSPanel(
             contentRect: NSRect(origin: .zero, size: size),
-            styleMask: [.titled, .closable],
+            styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
         )
-        panel.title = "Sidekick 预览"
+        panel.isFloatingPanel = true
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.hasShadow = false
+        panel.ignoresMouseEvents = true
+        panel.appearance = NSAppearance(named: .vibrantDark)
         let kit = name.flatMap { wanted in SidekickStore.shared.kits.first { $0.id == wanted || $0.manifest.name == wanted } }
         if name != nil, kit == nil {
             L("no sidekick named \(name ?? "") — showing the built-in one")
@@ -29,11 +37,25 @@ final class SidekickPreview {
         // preview that opens on the desktop while you are working full-screen is a preview of
         // nothing — and the same flag is what the real HUD needs, so this exercises it too.
         panel.collectionBehavior = [.canJoinAllSpaces, .ignoresCycle]
-        panel.level = .floating
-        panel.center()
-        panel.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        panel.level = .screenSaver
+        // Bottom centre, the same place the real HUD sits.
+        if let screen = NSScreen.main {
+            panel.setFrameOrigin(NSPoint(
+                x: screen.frame.midX - size.width / 2,
+                y: screen.visibleFrame.minY + Design.panelBottomMargin - Design.panelInset
+            ))
+        }
+        panel.orderFrontRegardless()
         self.panel = panel
+
+        // A borderless, click-through panel at screenSaver level has no close button, cannot be
+        // clicked, and floats above everything — I shipped a thing with no way out of it. Two
+        // exits, because a preview you cannot dismiss is worse than no preview.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 30) { NSApp.terminate(nil) }
+        escapeMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { event in
+            if event.keyCode == 53 { MainActor.assumeIsolated { NSApp.terminate(nil) } }
+        }
+        L("preview up for 30s — press Esc to close it sooner")
     }
 }
 
@@ -46,7 +68,7 @@ private struct PreviewContent: View {
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
             let levels = Self.levels(at: context.date)
-            VStack(spacing: 14) {
+            VStack(spacing: 0) {
                 ZStack(alignment: .bottomLeading) {
                     pill(levels)
                     // A real kit when one is installed; the drawn one is only the fallback.
@@ -59,14 +81,8 @@ private struct PreviewContent: View {
                     }
                     .offset(x: 10, y: -14)
                 }
-                Text(String(format: "音量 %.2f", levels.last ?? 0))
-                    .font(Design.metaFont)
-                    .foregroundStyle(.secondary)
             }
-            // An explicit size: NSHostingController shrinks the window to the content's ideal
-            // size, and a preview you have to squint at defeats the point of having one.
-            .frame(width: 400, height: 210)
-            .background(Color(nsColor: .windowBackgroundColor))
+            .frame(width: 640, height: 260, alignment: .bottom)
         }
     }
 
