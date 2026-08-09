@@ -450,6 +450,7 @@ enum LoginItem {
     static func set(enabled: Bool) {
         let fm = FileManager.default
         guard enabled else {
+            guard fm.fileExists(atPath: plistURL.path) else { return }
             try? fm.removeItem(at: plistURL)
             L("login item removed")
             return
@@ -464,6 +465,15 @@ enum LoginItem {
         ]
         try? fm.createDirectory(at: plistURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         guard let data = try? PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0) else { return }
+        // Rewriting an identical plist is not free. macOS watches ~/Library/LaunchAgents and reads a
+        // replaced file as a *newly registered* background item, so "后台项目已添加" kept appearing
+        // on a machine where nothing had changed — once per launch, forever. Compare the parsed
+        // contents rather than the bytes: same plist, different serialisation is still no change.
+        if let existing = try? Data(contentsOf: plistURL),
+           let current = try? PropertyListSerialization.propertyList(from: existing, format: nil) as? [String: Any],
+           NSDictionary(dictionary: current).isEqual(to: plist) {
+            return
+        }
         try? data.write(to: plistURL, options: .atomic)
         L("login item written to \(plistURL.path)")
     }
