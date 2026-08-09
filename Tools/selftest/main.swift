@@ -221,6 +221,52 @@ check("a drop before anything was confirmed carries nothing",
       SonioxClient.carryOver(carried: "", final: "", partial: "半个字"),
       "")
 
+print("sidekick format")
+
+// A kit written against a different version of the format must still load. Somebody else's file
+// failing to parse over one unfamiliar field is the worst possible first experience of a workshop.
+let futureKit = #"""
+{"schema": 7, "name": "小铃", "author": "someone", "layers": [
+  {"file": "hair.png", "role": "hair", "motion": "sway", "stiffness": 120},
+  {"file": "head.png", "role": "head", "motion": "bob"},
+  {"file": "wings.png", "role": "aura", "motion": "orbit", "amount": 3}
+], "mood": "cheerful"}
+"""#
+check("a newer kit still loads",
+      {
+          guard let m = try? JSONDecoder().decode(
+            Sidekick.Manifest.self, from: Data(futureKit.utf8)) else { return "threw" }
+          return "\(m.name)/\(m.layers.count)"
+      }(),
+      "小铃/3")
+
+// An unknown role or motion becomes an inert layer — the character still draws, it just moves less.
+check("unknown role and motion degrade rather than fail",
+      {
+          guard let m = try? JSONDecoder().decode(
+            Sidekick.Manifest.self, from: Data(futureKit.utf8)),
+                let wings = m.layers.last else { return "threw" }
+          return "\(wings.role.rawValue)/\(wings.motion.rawValue)/\(wings.amount)"
+      }(),
+      "decoration/none/3.0")
+
+check("defaults fill in for a minimal manifest",
+      {
+          let minimal = #"{"name": "一张图", "layers": [{"file": "art.png"}]}"#
+          guard let m = try? JSONDecoder().decode(
+            Sidekick.Manifest.self, from: Data(minimal.utf8)) else { return "threw" }
+          return "\(m.schema)/\(m.scale)/\(m.liveliness)/\(m.layers[0].role.rawValue)"
+      }(),
+      "1/1.0/1.0/decoration")
+
+check("the one-PNG floor produces a usable kit",
+      {
+          let kit = Sidekick.singleImage(
+            named: "猫", file: "cat.png", directory: URL(fileURLWithPath: "/tmp/猫"))
+          return "\(kit.manifest.name)/\(kit.manifest.layers.count)/\(kit.id)"
+      }(),
+      "猫/1/猫")
+
 print("secrets never become terms")
 
 // Everything the extractor accepts is sent to Soniox as context.terms. These are the exact
