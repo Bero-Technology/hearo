@@ -21,21 +21,7 @@ enum SecretStore {
     }
 
     /// True when this binary is signed with an actual certificate rather than ad-hoc.
-    static let usesKeychain: Bool = {
-        var code: SecCode?
-        guard SecCodeCopySelf([], &code) == errSecSuccess, let code else { return false }
-        var info: CFDictionary?
-        let status = SecCodeCopySigningInformation(
-            unsafeBitCast(code, to: SecStaticCode.self),
-            SecCSFlags(rawValue: kSecCSSigningInformation),
-            &info
-        )
-        guard status == errSecSuccess,
-              let dictionary = info as? [String: Any] else { return false }
-        // Ad-hoc signatures carry no certificate chain; a real identity always does.
-        let certificates = dictionary[kSecCodeInfoCertificates as String] as? [Any] ?? []
-        return !certificates.isEmpty
-    }()
+    static var usesKeychain: Bool { CodeSignature.hasCertificate }
 
     static var backendDescription: String {
         usesKeychain ? "登录钥匙串" : "本地文件（0600）"

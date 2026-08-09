@@ -6,6 +6,8 @@
 #   ./build.sh --universal     -> arm64 + x86_64 in one bundle
 #   ./build.sh --zip           -> also build/Hearo-<version>-macos.zip
 #   ./build.sh --install       -> also copy to /Applications and relaunch
+#   ./build.sh --install --reset-tcc
+#                              -> also clear the stale Accessibility grant (ad-hoc builds)
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -17,14 +19,20 @@ MIN_MACOS="14.0"
 INSTALL=0
 UNIVERSAL=0
 MAKE_ZIP=0
+RESET_TCC=0
 for arg in "$@"; do
   case "$arg" in
     --install)   INSTALL=1 ;;
     --universal) UNIVERSAL=1 ;;
     --zip)       MAKE_ZIP=1 ;;
+    --reset-tcc) RESET_TCC=1 ;;
     *) echo "unknown option: $arg" >&2; exit 2 ;;
   esac
 done
+
+# Whether an install already exists decides whether a rebuild is about to break its permissions.
+HAD_PREVIOUS_INSTALL=0
+[[ -d "/Applications/$APP_NAME.app" ]] && HAD_PREVIOUS_INSTALL=1
 
 APP="build/$APP_NAME.app"
 BIN="$APP/Contents/MacOS/$APP_NAME"
@@ -81,15 +89,51 @@ else
   compile "$(uname -m)-apple-macos$MIN_MACOS" "$BIN"
 fi
 
-# Ad-hoc ("-") is the default and the minimum for TCC to track the app at all, but its
-# designated requirement is the code hash, so every rebuild looks like a different app and
-# mic / Accessibility grants reset. Set CODESIGN_IDENTITY to any real identity — a free
-# self-signed cert is enough — and those grants survive rebuilds. See README.
-IDENTITY="${CODESIGN_IDENTITY:--}"
-if codesign --force --sign "$IDENTITY" --identifier "$BUNDLE_ID" "$APP" >/dev/null 2>&1; then
-  [[ "$IDENTITY" != "-" ]] && echo "signed with: $IDENTITY"
+# Signing, and the one line in this script that decides whether permissions survive a rebuild.
+#
+# macOS pins every TCC grant (Accessibility, microphone) and every keychain ACL to the app's
+# *designated requirement*. Left to itself, an ad-hoc signature designates `cdhash H"…"` — the
+# code hash — so a rebuild is a different app as far as the system is concerned, and every grant
+# the old one had is dead. Silently: the path and the bundle ID did not change, so System
+# Settings goes on showing the checkbox ticked while the app sees no permission at all.
+#
+# Pinning the requirement to the bundle ID instead costs nothing and fixes that outright.
+# Verified: an app built from different sources still satisfies `identifier "…"`, and fails
+# `cdhash H"…"`.
+#
+# A real identity needs no such help. Its default designated requirement is already
+# "this bundle ID, signed by this certificate" — stable across rebuilds *and*, unlike the
+# identifier-only requirement, not satisfiable by anything else that claims the same bundle ID.
+# Set CODESIGN_IDENTITY to use one.
+#
+# Unset CODESIGN_IDENTITY picks up a Developer ID automatically when this machine has one, so
+# nobody has to remember to export it. `CODESIGN_IDENTITY=-` forces ad-hoc.
+IDENTITY="${CODESIGN_IDENTITY-}"
+if [[ -z "$IDENTITY" ]]; then
+  IDENTITY=$(security find-identity -v -p codesigning 2>/dev/null \
+    | sed -n 's/.*"\(Developer ID Application:.*\)"/\1/p' | head -1)
+  IDENTITY="${IDENTITY:--}"
+fi
+
+SIGN_ARGS=(--force --identifier "$BUNDLE_ID" --sign "$IDENTITY")
+if [[ "$IDENTITY" == "-" ]]; then
+  # Ad-hoc: no timestamp server, no hardened runtime — just the stable requirement.
+  SIGN_ARGS+=(-r="designated => identifier \"$BUNDLE_ID\"")
 else
-  echo "warning: codesign failed with identity '$IDENTITY'; permissions may not stick"
+  # Notarization requires a secure timestamp and the hardened runtime. The microphone
+  # entitlement goes with the latter — see the entitlements file for why leaving it out gives
+  # you a build that launches happily and then records silence.
+  SIGN_ARGS+=(--timestamp --options runtime --entitlements Resources/Hearo.entitlements)
+fi
+
+if codesign "${SIGN_ARGS[@]}" "$APP" >/dev/null 2>&1; then
+  if [[ "$IDENTITY" == "-" ]]; then
+    echo "signed ad-hoc, requirement pinned to $BUNDLE_ID (permissions survive rebuilds)"
+  else
+    echo "signed with: $IDENTITY"
+  fi
+else
+  echo "warning: codesign failed with identity '$IDENTITY'; permissions will not stick"
 fi
 
 echo "built $APP  ($(lipo -archs "$BIN"))"
@@ -104,10 +148,39 @@ if [[ $MAKE_ZIP == 1 ]]; then
 fi
 
 if [[ $INSTALL == 1 ]]; then
+  # What the outgoing install pinned its permissions to, read before it is replaced. A
+  # requirement containing `cdhash` belongs to a build signed before this script pinned the
+  # identifier — every grant it holds is bound to a code hash we are about to remove, so it is
+  # already unusable and the record left in System Settings is worse than nothing: it looks
+  # granted and behaves denied.
+  PREVIOUS_REQUIREMENT=""
+  if [[ $HAD_PREVIOUS_INSTALL == 1 ]]; then
+    PREVIOUS_REQUIREMENT=$(codesign -d -r- "/Applications/$APP_NAME.app" 2>/dev/null || true)
+  fi
+
   pkill -x "$APP_NAME" 2>/dev/null || true
   sleep 0.4
   rm -rf "/Applications/$APP_NAME.app"
   cp -R "$APP" "/Applications/$APP_NAME.app"
   echo "installed to /Applications/$APP_NAME.app"
+
+  STALE_GRANT=0
+  [[ "$PREVIOUS_REQUIREMENT" == *cdhash* ]] && STALE_GRANT=1
+
+  if [[ $STALE_GRANT == 1 || $RESET_TCC == 1 ]]; then
+    if [[ $STALE_GRANT == 1 ]]; then
+      echo "the previous install pinned its permissions to a code hash — that grant cannot work"
+    fi
+    # Removing a record that provably cannot authorise anything is a repair, not a loss: macOS
+    # simply asks again. Toggling the stale checkbox in System Settings often does not rewrite
+    # the requirement, which is why this is the reliable way out.
+    if tccutil reset Accessibility "$BUNDLE_ID" >/dev/null 2>&1; then
+      echo "cleared it — macOS will ask again the first time Hearo inserts text"
+    else
+      echo "warning: could not clear it; remove Hearo from System Settings →"
+      echo "         Privacy & Security → Accessibility by hand, then add it again"
+    fi
+  fi
+
   open "/Applications/$APP_NAME.app"
 fi
