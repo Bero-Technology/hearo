@@ -229,7 +229,18 @@ final class FnHotkeyTap {
         // sessions. Re-arm rather than going quietly dead.
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
-            L("event tap was disabled (\(type.rawValue)) — re-enabled")
+            L("event tap was DISABLED by the system (\(type.rawValue)) — re-enabled")
+            // Re-enabling is not enough. The key-up that would have ended the chord was delivered
+            // while the tap was off, so it is gone for good, and leaving the chord latched is how
+            // the hotkey dies silently: every later press hits `guard !isDown` and is swallowed,
+            // while the engine sits in .listening waiting for a release that can never arrive.
+            // End the chord here — a session cut short is recoverable, a dead hotkey is not.
+            if isDown {
+                L("tap died mid-chord — ending that session so the hotkey stays alive")
+                isDown = false
+                fire(onRelease)
+            }
+            owesKeyUp = false
             return passthrough
         }
 
@@ -244,6 +255,9 @@ final class FnHotkeyTap {
             owesKeyUp = true
             guard !isDown else { return nil }
             isDown = true
+            // The one line that separates "the tap never saw the key" from "the engine refused
+            // it". Without it, both look identical from the outside: nothing happens.
+            L("hotkey down (tap)")
             fire(onPress)
             return nil
 

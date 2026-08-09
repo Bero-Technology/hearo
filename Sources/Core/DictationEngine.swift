@@ -66,7 +66,14 @@ final class DictationEngine: ObservableObject {
     // MARK: - Session control
 
     func begin(mode: Mode) {
-        guard phase == .idle || phase == .done || phase == .failed else { return }
+        // Refusing silently is why "I pressed the hotkey and nothing happened" has been
+        // impossible to diagnose: a session still finalizing or polishing swallows the next press
+        // with no pill, no sound and no log line. Whether the key even arrived was unknowable.
+        guard phase == .idle || phase == .done || phase == .failed else {
+            L("hotkey ignored — still \(phase)")
+            return
+        }
+        L("hotkey \(mode == .hold ? "held" : "tapped")")
         cancelPendingWork()
 
         let store = ConfigStore.shared
@@ -249,6 +256,17 @@ final class DictationEngine: ObservableObject {
             phase = .polishing
             finalText = text
             partialText = ""
+            // A phase with no way out is a dead hotkey: begin() refuses while polishing, so
+            // anything that hangs here — a keychain prompt nobody answers, a request that outlives
+            // its own timeout — kills fn+Space until the app is restarted, with no pill and no
+            // clue why. The raw transcript is always better than a stuck app.
+            let bail = DispatchWorkItem { [weak self] in
+                guard let self, self.phase == .polishing else { return }
+                L("polish never came back — inserting the raw transcript")
+                self.deliver(text, startedAt: self.startedAt)
+            }
+            finalizeTimeout = bail
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: bail)
             Task { @MainActor in
                 let key = await ConfigStore.shared.anthropicKeyWhenReady()
                 var polished = await Polisher.polish(text, config: config, apiKey: key)
@@ -266,6 +284,7 @@ final class DictationEngine: ObservableObject {
 
     /// Everything after the text is final: insert it, record it, say what happened.
     private func deliver(_ text: String, startedAt: Date?) {
+        cancelPendingWork()
         let config = ConfigStore.shared.config
         var delivery = TextInjector.Result.clipboardOnly(.noTextField)
         if config.autoInsert {
