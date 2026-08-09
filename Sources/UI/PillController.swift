@@ -41,14 +41,20 @@ final class PillController {
             defer: false
         )
         panel.isFloatingPanel = true
-        panel.level = .statusBar
+        // Above the level a full-screen app's own window occupies. `.statusBar` is enough to
+        // float over ordinary windows but not reliably over another app in full screen — and
+        // "the HUD vanishes exactly when the app fills the screen" is the worst time to lose it.
+        panel.level = .screenSaver
         panel.backgroundColor = .clear
         panel.isOpaque = false
         panel.hasShadow = false // drawn in SwiftUI so it follows the capsule, not the window
         panel.ignoresMouseEvents = true
         panel.hidesOnDeactivate = false
         panel.animationBehavior = .none
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .stationary]
+        // `.fullScreenAuxiliary` is for auxiliary windows of *your own* full-screen window; this
+        // panel needs to ride along with whatever space the user is in, which is what
+        // `.canJoinAllSpaces` says. Asking for both muddles which rule applies.
+        panel.collectionBehavior = [.canJoinAllSpaces, .ignoresCycle, .stationary]
         // The HUD is a dark object regardless of the user's theme.
         panel.appearance = NSAppearance(named: .vibrantDark)
 
@@ -63,9 +69,11 @@ final class PillController {
         hideWork = nil
         guard let panel else { return }
         reposition(panel)
-        if !panel.isVisible {
-            panel.orderFrontRegardless()
-        }
+        // Unconditionally, *not* `if !panel.isVisible`. A panel ordered front on the desktop stays
+        // `isVisible == true` after the user switches into another app's full-screen space, so the
+        // guard skipped the one call that would have brought it along — the HUD was simply left
+        // behind on the space it was created in.
+        panel.orderFrontRegardless()
     }
 
     /// Keep the window around briefly so SwiftUI can play the removal transition.

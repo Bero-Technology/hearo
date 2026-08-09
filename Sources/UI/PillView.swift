@@ -4,6 +4,8 @@ import SwiftUI
 /// arrive, collapses to a checkmark when the text lands.
 struct PillView: View {
     @ObservedObject var engine: DictationEngine
+    /// Observed so changing the setting takes effect on a pill that is already on screen.
+    @ObservedObject private var store = ConfigStore.shared
 
     var body: some View {
         HStack(spacing: 9) {
@@ -73,14 +75,19 @@ struct PillView: View {
     private var displayText: String? {
         switch engine.phase {
         case .done, .failed:
+            // Always shown: this is the line that tells you it landed, or that you need to press
+            // ⌘V yourself. Hiding it to keep the pill small would hide the one thing you must read.
             return engine.message
         case .connecting, .listening, .finalizing, .polishing:
+            guard detail != .hidden else { return nil }
             let text = engine.transcript
             return text.isEmpty ? nil : text
         case .idle:
             return nil
         }
     }
+
+    private var detail: PillDetail { store.config.pillDetail }
 
     @ViewBuilder private func transcriptText(_ text: String) -> some View {
         switch engine.phase {
@@ -99,9 +106,10 @@ struct PillView: View {
                 + Text(engine.partialText).foregroundColor(.white.opacity(0.5)))
                 .font(Design.bodyFont)
                 .lineLimit(1)
-                // Keeps the newest words visible as the sentence outgrows the pill.
+                // Keeps the newest words visible as the sentence outgrows the pill — which at
+                // `.glimpse` width is almost immediately, and is the point.
                 .truncationMode(.head)
-                .frame(maxWidth: Design.textMaxWidth, alignment: .leading)
+                .frame(maxWidth: detail.textWidth, alignment: .trailing)
         }
     }
 }

@@ -113,6 +113,36 @@ enum KeyNames {
 
 // MARK: - Config
 
+/// How much of the live transcript the pill shows while you are still talking.
+///
+/// The finished message ("已插入", or the ⌘V fallback notice) is always shown regardless — that
+/// one is feedback the user has to act on, not decoration.
+enum PillDetail: String, Codable, CaseIterable {
+    /// Waveform only. The pill stays exactly as wide as the bars.
+    case hidden
+    /// A narrow window onto the last few words. Head-truncated, so what you just said stays
+    /// visible while the pill keeps its size.
+    case glimpse
+    /// Grows with the sentence, up to a readable line length.
+    case full
+
+    var label: String {
+        switch self {
+        case .hidden: return "只有波形"
+        case .glimpse: return "露一点"
+        case .full: return "完整"
+        }
+    }
+
+    var textWidth: CGFloat {
+        switch self {
+        case .hidden: return 0
+        case .glimpse: return 150
+        case .full: return Design.textMaxWidth
+        }
+    }
+}
+
 struct AppConfig: Codable, Equatable {
     /// Optional: point at your own endpoint that mints short-lived Soniox keys (the shape
     /// audio_note's /api/soniox-token already returns: `{"apiKey": "..."}`). When set, no
@@ -145,6 +175,12 @@ struct AppConfig: Codable, Equatable {
     /// Send the finished transcript to Claude to strip fillers and resolve the corrections you
     /// make mid-sentence. Off by default: this is the only feature that sends what you said to
     /// somewhere other than the transcription service.
+    /// A pill that grows while you talk is a lot of movement in the corner of your eye, and the
+    /// live transcript is not something you can act on mid-sentence anyway. Default to the
+    /// waveform alone — it answers the only question you have while speaking ("is it hearing
+    /// me?"). The finished message still shows in every mode.
+    var pillDetail = PillDetail.hidden
+
     var polish = false
     var polishModel = "claude-opus-5"
     /// Below this, a transcript is too short to contain a false start and too easy to "helpfully"
@@ -170,6 +206,7 @@ struct AppConfig: Codable, Equatable {
         corrections = try c.decodeIfPresent([Correction].self, forKey: .corrections) ?? d.corrections
         useScreenContext = try c.decodeIfPresent(Bool.self, forKey: .useScreenContext) ?? d.useScreenContext
         learnFromEdits = try c.decodeIfPresent(Bool.self, forKey: .learnFromEdits) ?? d.learnFromEdits
+        pillDetail = try c.decodeIfPresent(PillDetail.self, forKey: .pillDetail) ?? d.pillDetail
         polish = try c.decodeIfPresent(Bool.self, forKey: .polish) ?? d.polish
         polishModel = try c.decodeIfPresent(String.self, forKey: .polishModel) ?? d.polishModel
         polishMinChars = try c.decodeIfPresent(Int.self, forKey: .polishMinChars) ?? d.polishMinChars

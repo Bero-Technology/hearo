@@ -172,6 +172,21 @@ struct SettingsView: View {
                     caption("「我需要两个，啊不对，其实一个就够了」→「我需要一个」。松手后多一次网络往返（约 0.5–1.5 秒），所以默认关。**这一段文字会发给 Anthropic** —— 转写本来只经过 Soniox，开了这个就多一家。任何异常（超时、被拒、模型跑偏）都会原样插入未整理的转写，不会丢字。")
                 }
 
+                section("听写时的浮窗") {
+                    Picker("", selection: Binding(
+                        get: { store.config.pillDetail },
+                        set: { store.config.pillDetail = $0 }
+                    )) {
+                        ForEach(PillDetail.allCases, id: \.self) { detail in
+                            Text(detail.label).tag(detail)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(maxWidth: 260)
+                    caption("「露一点」只留一小段刚说完的话，浮窗尺寸基本不变；「完整」会跟着句子长大到一整行。插入结果那条提示（已插入 / 需要你按 ⌘V）三档都会显示 —— 那是要你看的。")
+                }
+
                 section("行为") {
                     Toggle("转写完直接插入光标处", isOn: Binding(
                         get: { store.config.autoInsert },
