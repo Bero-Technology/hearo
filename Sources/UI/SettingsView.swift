@@ -238,6 +238,11 @@ struct SettingsView: View {
                         get: { store.config.endpointDetection },
                         set: { store.config.endpointDetection = $0 }
                     ))
+                    Toggle("说话时先把正在放的东西暂停", isOn: Binding(
+                        get: { store.config.pauseMediaWhileDictating },
+                        set: { store.config.pauseMediaWhileDictating = $0 }
+                    ))
+                    caption("只在确实有东西在响的时候按一下播放/暂停键，说完再按回来。Music、Spotify、浏览器里的视频、播客都吃这个键。需要辅助功能权限。")
                     Toggle("开机自动启动", isOn: Binding(
                         get: { store.config.launchAtLogin },
                         set: { store.config.launchAtLogin = $0; LoginItem.set(enabled: $0) }

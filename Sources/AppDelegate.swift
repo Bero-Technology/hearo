@@ -77,6 +77,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Config writes are debounced; quitting inside that window must not lose the change the
         // user just watched themselves make.
         ConfigStore.shared.flushPendingSave()
+        // Quitting mid-dictation must not leave your music paused with nothing left running to
+        // start it again.
+        MediaPauser.shared.resumeIfPaused()
     }
 
     /// `open -a Hearo`, or a click on the Dock icon, opens settings.

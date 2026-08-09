@@ -180,6 +180,9 @@ struct AppConfig: Codable, Equatable {
     /// menu bar makes macOS *silently* drop third-party status items — no warning, no overflow
     /// affordance — and then the app has no reachable UI at all. This is the way back in.
     var showDockIcon = false
+    /// Tap the play/pause key when a dictation starts if something is playing, and again when it
+    /// ends. Needs Accessibility, same as inserting text does.
+    var pauseMediaWhileDictating = true
 
     /// Legacy plain list, migrated into VocabularyStore on first launch and then left empty.
     var vocabulary: [String] = []
@@ -229,6 +232,7 @@ struct AppConfig: Codable, Equatable {
         allowSignalControl = try c.decodeIfPresent(Bool.self, forKey: .allowSignalControl) ?? d.allowSignalControl
         keepHistory = try c.decodeIfPresent(Bool.self, forKey: .keepHistory) ?? d.keepHistory
         historyLimit = try c.decodeIfPresent(Int.self, forKey: .historyLimit) ?? d.historyLimit
+        pauseMediaWhileDictating = try c.decodeIfPresent(Bool.self, forKey: .pauseMediaWhileDictating) ?? d.pauseMediaWhileDictating
         vocabulary = try c.decodeIfPresent([String].self, forKey: .vocabulary) ?? d.vocabulary
         contextNotes = try c.decodeIfPresent(String.self, forKey: .contextNotes) ?? d.contextNotes
         corrections = try c.decodeIfPresent([Correction].self, forKey: .corrections) ?? d.corrections

@@ -71,7 +71,8 @@ PLIST
 
 SOURCES=$(find Sources -name '*.swift' | sort)
 FRAMEWORKS=(-framework AppKit -framework SwiftUI -framework AVFoundation
-            -framework Carbon -framework ApplicationServices -framework Security)
+            -framework Carbon -framework ApplicationServices -framework Security
+            -framework CoreAudio)
 
 compile() { # compile <arch-triple> <output>
   # shellcheck disable=SC2086
