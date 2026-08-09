@@ -22,6 +22,18 @@ final class PillController {
         height: Design.pillHeight + Design.panelInset * 2
     )
 
+    /// Both flags, deliberately.
+    ///
+    /// `.canJoinAllSpaces` alone was enough while the app was an accessory. It stopped being enough
+    /// the moment the Dock icon setting turned it into a regular app: the panel kept existing at
+    /// the right size and the right place, was simply never on screen, and dictation carried on
+    /// working perfectly behind it — so the only symptom was "the waveform doesn't show", with
+    /// nothing anywhere saying why. `.fullScreenAuxiliary` is what lets a regular app's window
+    /// ride along into a full-screen space. Asking for both is not redundant; it is the difference
+    /// between the two activation policies, and this app switches between them at runtime.
+    private static let followsYouEverywhere: NSWindow.CollectionBehavior =
+        [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .stationary]
+
     private init() {}
 
     func attach(_ engine: DictationEngine) {
@@ -51,10 +63,7 @@ final class PillController {
         panel.ignoresMouseEvents = true
         panel.hidesOnDeactivate = false
         panel.animationBehavior = .none
-        // `.fullScreenAuxiliary` is for auxiliary windows of *your own* full-screen window; this
-        // panel needs to ride along with whatever space the user is in, which is what
-        // `.canJoinAllSpaces` says. Asking for both muddles which rule applies.
-        panel.collectionBehavior = [.canJoinAllSpaces, .ignoresCycle, .stationary]
+        panel.collectionBehavior = Self.followsYouEverywhere
         // The HUD is a dark object regardless of the user's theme.
         panel.appearance = NSAppearance(named: .vibrantDark)
 
@@ -73,7 +82,18 @@ final class PillController {
         // `isVisible == true` after the user switches into another app's full-screen space, so the
         // guard skipped the one call that would have brought it along — the HUD was simply left
         // behind on the space it was created in.
+        // Re-asserted on every show, not just at build time. Turning the Dock icon on flips the
+        // app from .accessory to .regular, and the panel was created before that happened — a HUD
+        // whose behaviour depends on the order two unrelated settings were applied in is a HUD
+        // that works until the day it doesn't.
+        panel.collectionBehavior = Self.followsYouEverywhere
+        panel.level = .screenSaver
         panel.orderFrontRegardless()
+        // The HUD failing to appear looked identical to the hotkey failing to fire, and neither
+        // said anything. These are the four facts that separate "never asked to show" from
+        // "asked, and the window server said no": whether we ran at all, where we put it, whether
+        // AppKit thinks it is up, and whether anything can actually see it.
+        L("pill show: frame=\(panel.frame) visible=\(panel.isVisible) occlusion=\(panel.occlusionState.contains(.visible) ? "visible" : "hidden") level=\(panel.level.rawValue)")
     }
 
     /// Keep the window around briefly so SwiftUI can play the removal transition.
