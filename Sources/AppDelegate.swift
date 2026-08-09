@@ -69,6 +69,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         HotkeyManager.shared.unregister()
+        // Quitting mid-dictation must not leave your music paused with nothing left running to
+        // start it again.
+        MediaPauser.shared.resumeIfPaused()
     }
 
     // MARK: - Hotkey

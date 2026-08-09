@@ -74,6 +74,9 @@ struct AppConfig: Codable, Equatable {
     var holdThresholdMs = 350
     var endpointDetection = true
     var launchAtLogin = false
+    /// Tap the play/pause key when a dictation starts if something is playing, and again when it
+    /// ends. Needs Accessibility, same as inserting text does.
+    var pauseMediaWhileDictating = true
 
     /// Legacy plain list, migrated into VocabularyStore on first launch and then left empty.
     var vocabulary: [String] = []
@@ -102,6 +105,7 @@ struct AppConfig: Codable, Equatable {
         holdThresholdMs = try c.decodeIfPresent(Int.self, forKey: .holdThresholdMs) ?? d.holdThresholdMs
         endpointDetection = try c.decodeIfPresent(Bool.self, forKey: .endpointDetection) ?? d.endpointDetection
         launchAtLogin = try c.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? d.launchAtLogin
+        pauseMediaWhileDictating = try c.decodeIfPresent(Bool.self, forKey: .pauseMediaWhileDictating) ?? d.pauseMediaWhileDictating
         vocabulary = try c.decodeIfPresent([String].self, forKey: .vocabulary) ?? d.vocabulary
         contextNotes = try c.decodeIfPresent(String.self, forKey: .contextNotes) ?? d.contextNotes
         corrections = try c.decodeIfPresent([Correction].self, forKey: .corrections) ?? d.corrections

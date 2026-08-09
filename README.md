@@ -82,7 +82,7 @@ app 专用密码在 appleid.apple.com 生成。CI 走 App Store Connect API key�
 
 - **麦克风** —— 必须，第一次启动会问。
 - **辅助功能** —— 用来把文字送进当前 App（先试着直接写进输入框，不行就合成 ⌘V），也是「读窗口」
-  和「学修改」两个功能的前提。
+  和「学修改」两个功能的前提。合成媒体键也算发事件，所以「说话时暂停音乐」同样要它。
   不给也能用，文字会停在剪贴板等你自己按 ⌘V。
 
 **授权不会因为更新或重编译而掉。** 这句话是要花力气才能成立的，值得解释一下为什么。
@@ -245,6 +245,18 @@ CI 用 API key 而不是 app 专用密码，因为 key 可以单独吊销，不�
 Pressed 和 Released 事件 —— 按住说话就是靠这个。裸修饰键（像 Wispr Flow 的 fn）必须用
 event tap，那要辅助功能权限，且每次重编译权限就掉。
 
+**说话时自动暂停音乐，用的是媒体键，不是 AppleScript。** 一次合成的播放/暂停键，Music、
+Spotify、浏览器里的视频、播客、IINA、VLC 全都吃；换成 Apple Events 就得在听写中途弹一个
+「Hearo 想控制 XX」的授权框，一个 App 一次，而且只能覆盖我们事先想到的那几个。代价是这个键
+是**开关**：所以按之前先问 CoreAudio「现在到底有没有东西在出声」（macOS 14.4+ 能精确到是哪个
+进程在推输出流，更老的系统退回「默认输出设备有没有在跑」），没人在响就一个键都不发 —— 不然
+它会替你**打开**音乐。这一问必须赶在开麦之前：戴耳机的时候输入和输出是同一个 CoreAudio 设备，
+晚一步，我们自己的录音就长得跟播放一模一样了。说完再按回来，而且只有当初是我们按停的才按。
+
+已知的边界：有些 App（比如 Chrome 的 audio service）暂停后还会把输出流开着不放，这时我们会
+以为它在放。真碰上了，就是第一次按热键把它**播起来**、说完再停掉 —— 设置里「行为」那一栏
+可以直接关掉这个功能。日志里 `pausing playback (com.apple.Music)` 会写清楚我们认为是谁在响。
+
 **信号处理器在 `applicationDidFinishLaunching` 的第一行装。** 没接管的 SIGUSR1 默认行为是
 杀进程；装晚了，启动期间来一个脚本触发就把 app 干掉了。
 
@@ -262,6 +274,7 @@ event tap，那要辅助功能权限，且每次重编译权限就掉。
 ```
 Sources/Core/    AppInfo · Config · SecretStore · Hotkey · AudioCapture
                  SonioxClient · SonioxAuth · TextInjector · HistoryStore
+                 MediaPauser（说话时暂停在放的东西）
                  DictationEngine（状态机）
                  —— 准确度：Vocabulary · VocabularyStore · Term · TermExtractor
                               ScreenContext（读窗口）· EditWatcher（学修改）· Seeder（扫文件）

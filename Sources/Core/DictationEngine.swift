@@ -94,6 +94,10 @@ final class DictationEngine: ObservableObject {
         client.onUpdate = { [weak self] update in self?.handle(update) }
         self.client = client
 
+        // Before the mic opens, not after: on a headset the input and the output are the same
+        // CoreAudio device, and our own recording would look exactly like playback.
+        MediaPauser.shared.pauseIfPlaying()
+
         do {
             try capture.start()
         } catch {
@@ -161,6 +165,9 @@ final class DictationEngine: ObservableObject {
     func end(discard: Bool = false) {
         guard isActive else { return }
         capture.stop()
+        // As soon as you stop talking, not once the transcript is back — waiting out the
+        // finalize would add a second of silence for no reason.
+        MediaPauser.shared.resumeIfPaused()
 
         if discard {
             client?.cancel()
@@ -211,6 +218,9 @@ final class DictationEngine: ObservableObject {
         guard phase == .finalizing || phase == .listening || phase == .connecting else { return }
         cancelPendingWork()
         capture.stop()
+        // Sessions that end without passing through end() — the server finishing on its own,
+        // a socket that dropped — still owe the music a resume.
+        MediaPauser.shared.resumeIfPaused()
         client = nil
 
         let config = ConfigStore.shared.config
@@ -264,6 +274,7 @@ final class DictationEngine: ObservableObject {
         L("session failed: \(reason)")
         cancelPendingWork()
         capture.stop()
+        MediaPauser.shared.resumeIfPaused()
         client = nil
         message = reason
         phase = .failed
