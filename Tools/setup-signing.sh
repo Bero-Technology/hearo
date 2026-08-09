@@ -52,13 +52,32 @@ echo "生成自签名证书…"
 openssl req -x509 -newkey rsa:2048 -sha256 -days 3650 -nodes \
   -keyout "$WORK/key.pem" -out "$WORK/cert.pem" -config "$WORK/openssl.cnf" 2>/dev/null
 
-openssl pkcs12 -export -inkey "$WORK/key.pem" -in "$WORK/cert.pem" \
-  -name "$NAME" -out "$WORK/id.p12" -passout pass: 2>/dev/null
+# A throwaway transport password for a file that exists for the next two lines. An *empty* one
+# reads back as "MAC verification failed (wrong password?)" on macOS, which is a real trap: the
+# message blames the password you did not set.
+PASS="$(openssl rand -hex 16)"
+
+P12=(-export -inkey "$WORK/key.pem" -in "$WORK/cert.pem" -name "$NAME"
+     -out "$WORK/id.p12" -passout "pass:$PASS")
+# OpenSSL 3 packs PKCS12 with AES-256 + SHA-256 by default and macOS's security(1) cannot open it —
+# same "MAC verification failed" for a completely different reason. Homebrew's openssl is usually
+# first on PATH, so this is the common case rather than the edge case. LibreSSL (/usr/bin/openssl)
+# has no -legacy flag and already writes the old format.
+if openssl pkcs12 -help 2>&1 | grep -q -- "-legacy"; then
+  P12+=(-legacy)
+fi
+openssl pkcs12 "${P12[@]}" 2>/dev/null
 
 # -T /usr/bin/codesign and nothing else: codesign may use this key without asking every time, and
 # no other program is on the list. Deliberately not `-A`, which would hand the key to anything.
 echo "导入钥匙串…"
-security import "$WORK/id.p12" -k "$KEYCHAIN" -P "" -T /usr/bin/codesign >/dev/null
+if ! security import "$WORK/id.p12" -k "$KEYCHAIN" -P "$PASS" -T /usr/bin/codesign >/dev/null 2>&1; then
+  # Last resort: hand the key and the certificate over separately. The keychain pairs them itself
+  # by public key, so the identity still comes out whole — no container, nothing to misread.
+  echo "  PKCS12 走不通，改成分别导入密钥和证书…"
+  security import "$WORK/key.pem"  -k "$KEYCHAIN" -T /usr/bin/codesign >/dev/null
+  security import "$WORK/cert.pem" -k "$KEYCHAIN" -T /usr/bin/codesign >/dev/null
+fi
 
 # This is the step that asks for your login password, in Apple's own dialog. A self-signed
 # certificate has nobody vouching for it, so you are the one vouching for it.
@@ -72,7 +91,10 @@ if security find-identity -v -p codesigning 2>/dev/null | grep -qF "$NAME"; then
   echo "第一次签名时系统会问一次「codesign 想使用密钥」，选「始终允许」。"
 else
   echo
-  echo "证书建好了但没被认成有效的签名身份。" >&2
-  echo "多半是信任那一步被取消了。重跑一次，在密码框里点允许。" >&2
+  echo "证书建好了，但没被认成有效的签名身份——也就是信任那一步没生效。" >&2
+  echo "先重跑一次，在密码框里点允许。还是不行的话，这台机器要求管理员域：" >&2
+  echo "  sudo security add-trusted-cert -d -r trustRoot -p codeSign \\" >&2
+  echo "       -k /Library/Keychains/System.keychain <证书>" >&2
+  echo "（证书已经在你的登录钥匙串里，钥匙串访问里搜 \"$NAME\" 导出即可）" >&2
   exit 1
 fi
