@@ -97,17 +97,6 @@ final class AudioCapture {
     private func handle(_ buffer: AVAudioPCMBuffer) {
         guard capturing, let converter else { return }
 
-        if let channel = buffer.floatChannelData, buffer.frameLength > 0 {
-            let n = Int(buffer.frameLength)
-            var sum: Float = 0
-            let samples = channel[0]
-            for i in 0..<n { sum += samples[i] * samples[i] }
-            let rms = sqrt(sum / Float(n))
-            // -52dB..-6dB maps to 0..1 — roughly "quiet room" to "talking normally".
-            let db = 20 * log10(max(rms, 1e-7))
-            onLevel?(min(1, max(0, (db + 52) / 46)))
-        }
-
         let ratio = target.sampleRate / buffer.format.sampleRate
         let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 128
         guard capacity > 0, let out = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity) else { return }
@@ -128,6 +117,26 @@ final class AudioCapture {
             return
         }
         guard let int16 = out.int16ChannelData, out.frameLength > 0 else { return }
+        // Level is computed from the *converted* buffer, not the input one. Reading
+        // `floatChannelData` only worked for devices that hand us float; an interleaved-int16 input
+        // returns nil there, and the waveform sat at zero forever while transcription worked
+        // perfectly — a dead meter that looks like a dead app. Post-conversion there is exactly one
+        // format to handle.
+        onLevel?(Self.level(int16[0], frames: Int(out.frameLength)))
         onPCM?(Data(bytes: int16[0], count: Int(out.frameLength) * 2))
+    }
+
+    /// 0...1 perceptual level from signed 16-bit samples.
+    private static func level(_ samples: UnsafePointer<Int16>, frames: Int) -> Float {
+        guard frames > 0 else { return 0 }
+        var sum: Double = 0
+        for i in 0..<frames {
+            let sample = Double(samples[i]) / 32_768
+            sum += sample * sample
+        }
+        let rms = sqrt(sum / Double(frames))
+        // -52dB..-6dB maps to 0..1 — roughly "quiet room" to "talking normally".
+        let db = 20 * log10(max(rms, 1e-7))
+        return Float(min(1, max(0, (db + 52) / 46)))
     }
 }

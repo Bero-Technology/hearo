@@ -283,9 +283,10 @@ final class DictationEngine: ObservableObject {
                 EditWatcher.shared.watch(inserted: text)
             }
         } else {
-            let pasteboard = NSPasteboard.general
-            pasteboard.clearContents()
-            pasteboard.setString(text, forType: .string)
+            // Clipboard-only is the user's explicit choice here, so they will paste it themselves —
+            // but it is still every sentence they speak, and it still should not end up archived in
+            // a clipboard-history app.
+            TextInjector.copyToClipboard(text)
         }
         let pasted = delivery.reachedTheApp
 

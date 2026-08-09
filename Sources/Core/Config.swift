@@ -158,6 +158,22 @@ struct AppConfig: Codable, Equatable {
     var holdThresholdMs = 350
     var endpointDetection = true
     var launchAtLogin = false
+    /// Keep a local record of what you dictated.
+    ///
+    /// On by default — it is the only place a transcript that failed to insert survives, and the
+    /// vocabulary scanner reads it. But it is a plaintext log of everything you have ever said, so
+    /// turning it off has to be one click, and it should not grow without limit.
+    var keepHistory = true
+    /// Older entries are dropped past this. 0 means keep everything.
+    var historyLimit = 500
+    /// Let `kill -USR1` / `-USR2` drive dictation.
+    ///
+    /// Off by default, because the whole point of TCC is that permission is granted per app: Hearo
+    /// holds the microphone grant, and this hook lends it to *any* process running as you — a cron
+    /// job, an npm postinstall — including ones you never granted the mic to. It also pastes the
+    /// result into whatever has focus. Handy for Raycast, so it stays available; just not to
+    /// everything on the machine by default.
+    var allowSignalControl = false
     /// Show a Dock icon and a normal app menu.
     ///
     /// Off by default because a menu-bar-only app is the whole shape of this thing. But a crowded
@@ -208,6 +224,9 @@ struct AppConfig: Codable, Equatable {
         endpointDetection = try c.decodeIfPresent(Bool.self, forKey: .endpointDetection) ?? d.endpointDetection
         launchAtLogin = try c.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? d.launchAtLogin
         showDockIcon = try c.decodeIfPresent(Bool.self, forKey: .showDockIcon) ?? d.showDockIcon
+        allowSignalControl = try c.decodeIfPresent(Bool.self, forKey: .allowSignalControl) ?? d.allowSignalControl
+        keepHistory = try c.decodeIfPresent(Bool.self, forKey: .keepHistory) ?? d.keepHistory
+        historyLimit = try c.decodeIfPresent(Int.self, forKey: .historyLimit) ?? d.historyLimit
         vocabulary = try c.decodeIfPresent([String].self, forKey: .vocabulary) ?? d.vocabulary
         contextNotes = try c.decodeIfPresent(String.self, forKey: .contextNotes) ?? d.contextNotes
         corrections = try c.decodeIfPresent([Correction].self, forKey: .corrections) ?? d.corrections
@@ -226,7 +245,7 @@ final class ConfigStore: ObservableObject {
 
     /// Everything except the secret.
     @Published var config: AppConfig {
-        didSet { if config != oldValue { save() } }
+        didSet { if config != oldValue { scheduleSave() } }
     }
 
     /// Backed by the keychain; the published copy exists so SwiftUI can bind to it.
@@ -258,6 +277,7 @@ final class ConfigStore: ObservableObject {
     var isConfigured: Bool { !apiKey.isEmpty || !config.tokenEndpoint.isEmpty }
 
     private var suppressPersist = false
+    private var saveWork: DispatchWorkItem?
     private var keyWaiters: [CheckedContinuation<String, Never>] = []
 
     private let url = AppInfo.supportDir.appendingPathComponent("config.json")
@@ -364,11 +384,33 @@ final class ConfigStore: ObservableObject {
         return waiter
     }
 
+    /// Coalesce writes. Every keystroke in the background-notes field is a `didSet`, and a full
+    /// re-encode plus atomic write per character is a lot of disk for a settings pane.
+    private func scheduleSave() {
+        saveWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated { self?.save() }
+        }
+        saveWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
+    }
+
+    /// Called on quit: a debounce that never fires is a setting the user watched themselves change
+    /// and then lost.
+    func flushPendingSave() {
+        guard saveWork != nil else { return }
+        saveWork?.cancel()
+        saveWork = nil
+        save()
+    }
+
     func save() {
+        saveWork?.cancel()
+        saveWork = nil
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         guard let data = try? enc.encode(config) else { return }
-        try? data.write(to: url, options: .atomic)
+        writePrivately(data, to: url)
     }
 
     /// Pick up a key left behind by a previous release, once, and move it into this app's

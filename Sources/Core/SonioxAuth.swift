@@ -7,6 +7,14 @@ import Foundation
 ///   - a token endpoint you run yourself, which mints short-lived keys. That is exactly what
 ///     audio_note's `/api/soniox-token` already does, so pointing Hearo at it means no
 ///     long-lived secret ever touches the client.
+extension URL {
+    /// A host that never leaves the machine, so http there is not a transport risk.
+    var isLoopback: Bool {
+        guard let host = host?.lowercased() else { return false }
+        return host == "localhost" || host == "127.0.0.1" || host == "::1" || host.hasSuffix(".local")
+    }
+}
+
 enum SonioxAuth {
     private static let temporaryKeyURL = URL(string: "https://api.soniox.com/v1/auth/temporary-api-key")!
 
@@ -33,7 +41,15 @@ enum SonioxAuth {
             guard !storedKey.isEmpty else { throw Failure.noCredential }
             return storedKey
         }
-        guard let url = URL(string: endpoint) else { throw Failure.endpoint("URL 不合法") }
+        guard let url = URL(string: endpoint), let scheme = url.scheme?.lowercased() else {
+            throw Failure.endpoint("URL 不合法")
+        }
+        // ATS blocks plain http anyway, but it fails as an opaque network error somewhere deep in
+        // URLSession. Saying so here is the difference between "fix your URL" and "debug my
+        // network". Local development over http is the one case worth allowing.
+        guard scheme == "https" || url.isLoopback else {
+            throw Failure.endpoint("必须是 https")
+        }
 
         var request = URLRequest(url: url)
         request.httpMethod = "POST"

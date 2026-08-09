@@ -150,6 +150,6 @@ final class VocabularyStore: ObservableObject {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
         guard let data = try? encoder.encode(Payload(terms: terms, suggestions: suggestions)) else { return }
-        try? data.write(to: url, options: .atomic)
+        writePrivately(data, to: url)
     }
 }

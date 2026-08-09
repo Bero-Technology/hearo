@@ -58,7 +58,7 @@ final class EditWatcher {
             // elsewhere in the field would teach nonsense.
             guard inserted.localizedCaseInsensitiveContains(wrong) else { continue }
             guard VocabularyStore.shared.add(right, source: .learned) else { continue }
-            L("learned \"\(wrong)\" -> \"\(right)\" from an edit")
+            LPrivate("learned from an edit", "\"\(wrong)\" -> \"\(right)\"")
             VocabularyStore.shared.propose(
                 TermSuggestion(text: right, replaces: wrong, source: .learned, count: 1)
             )

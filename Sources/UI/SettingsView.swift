@@ -83,6 +83,13 @@ struct SettingsView: View {
                     ))
                     .textFieldStyle(.roundedBorder)
                     .frame(maxWidth: 380)
+                    // Told here rather than discovered as an opaque network failure on the first
+                    // dictation after you close this window.
+                    if let complaint = tokenEndpointComplaint {
+                        Text(complaint)
+                            .font(Design.metaFont)
+                            .foregroundStyle(Design.bad)
+                    }
                     caption("填了就优先用它：每次听写前换一把短期 Key，本机不存长期密钥。")
                 }
 
@@ -171,6 +178,27 @@ struct SettingsView: View {
                     caption("「我需要两个，啊不对，其实一个就够了」→「我需要一个」。松手后多一次网络往返，而且这段文字会发给 Anthropic —— 所以默认关。出任何问题都会原样插入未整理的转写。")
                 }
 
+                section("听写历史") {
+                    Toggle("记录听写历史", isOn: Binding(
+                        get: { store.config.keepHistory },
+                        set: { store.config.keepHistory = $0; if !$0 { HistoryStore.shared.purge() } }
+                    ))
+                    if store.config.keepHistory {
+                        Picker("保留", selection: Binding(
+                            get: { store.config.historyLimit },
+                            set: { store.config.historyLimit = $0 }
+                        )) {
+                            Text("100 条").tag(100)
+                            Text("500 条").tag(500)
+                            Text("2000 条").tag(2000)
+                            Text("全部").tag(0)
+                        }
+                        .pickerStyle(.segmented)
+                        .frame(maxWidth: 320)
+                    }
+                    caption("`~/Library/Application Support/Hearo/history.jsonl`，明文、一行一条。关掉会连同已有记录一起删除。")
+                }
+
                 section("听写时的浮窗") {
                     Picker("", selection: Binding(
                         get: { store.config.pillDetail },
@@ -199,6 +227,11 @@ struct SettingsView: View {
                         get: { store.config.launchAtLogin },
                         set: { store.config.launchAtLogin = $0; LoginItem.set(enabled: $0) }
                     ))
+                    Toggle("允许脚本用信号控制（kill -USR1）", isOn: Binding(
+                        get: { store.config.allowSignalControl },
+                        set: { store.config.allowSignalControl = $0 }
+                    ))
+                    caption("Raycast / Keyboard Maestro 那类工具用得上。默认关，因为开着等于把 Hearo 的麦克风授权借给机器上任何以你身份运行的进程 —— 包括你从没给过麦克风权限的那些。")
                     Toggle("在 Dock 里显示图标", isOn: Binding(
                         get: { store.config.showDockIcon },
                         set: { store.config.showDockIcon = $0; dockIcon(show: $0) }
@@ -349,6 +382,16 @@ struct SettingsView: View {
             case .failure(let failure): keyCheck = .failed(failure.errorDescription ?? "验证失败")
             }
         }
+    }
+
+    private var tokenEndpointComplaint: String? {
+        let raw = store.config.tokenEndpoint.trimmed
+        guard !raw.isEmpty else { return nil }
+        guard let url = URL(string: raw), url.host != nil, let scheme = url.scheme?.lowercased() else {
+            return "URL 不合法"
+        }
+        guard scheme == "https" || url.isLoopback else { return "必须是 https" }
+        return nil
     }
 
     private func dockIcon(show: Bool) {

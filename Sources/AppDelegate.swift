@@ -72,6 +72,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         HotkeyManager.shared.unregister()
+        // Config writes are debounced; quitting inside that window must not lose the change the
+        // user just watched themselves make.
+        ConfigStore.shared.flushPendingSave()
     }
 
     /// `open -a Hearo`, or a click on the Dock icon, opens settings.
@@ -134,7 +137,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func installSignalHooks() {
         let hooks: [(Int32, () -> Void)] = [
             (SIGUSR1, { [weak self] in self?.toggleFromScript() }),
-            (SIGUSR2, { [weak self] in self?.discardDictation() }),
+            (SIGUSR2, { [weak self] in self?.discardFromScript() }),
         ]
         for (number, handler) in hooks {
             signal(number, SIG_IGN)
@@ -146,6 +149,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func toggleFromScript() {
+        // The handler stays installed either way: an un-handled SIGUSR1 kills the process, which
+        // is a far worse outcome than ignoring one. Gating happens here instead.
+        guard ConfigStore.shared.config.allowSignalControl else {
+            L("ignored a signal: 脚本控制 is off in settings")
+            return
+        }
         if engine.isActive {
             engine.end()
         } else {
@@ -263,6 +272,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func startDictation() { engine.begin(mode: .toggle) }
     @objc private func stopDictation() { engine.end() }
     @objc private func discardDictation() { engine.end(discard: true) }
+
+    /// `kill -USR2` — discarding is only ever destructive to a session in flight, so it needs no
+    /// gate of its own; it does nothing unless one is running.
+    private func discardFromScript() { engine.end(discard: true) }
 
     @objc func openHistory() {
         if historyWindow == nil {

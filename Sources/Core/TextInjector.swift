@@ -201,10 +201,20 @@ enum TextInjector {
 
     // MARK: - Clipboard routes
 
-    private static func copyToClipboard(_ text: String) {
+    /// Puts `text` on the general pasteboard, marked so clipboard managers do not archive it.
+    ///
+    /// Everything you dictate passes through here on the ⌘V route. Without a marker, every
+    /// clipboard-history tool keeps a permanent copy of every sentence you ever spoke — which is a
+    /// far longer-lived record than the transcript file, and one this app never told you about.
+    /// `org.nspasteboard.TransientType` is the community convention those tools honour; the
+    /// concealed type additionally asks them not to display it.
+    static func copyToClipboard(_ text: String, transient: Bool = true) {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         pasteboard.setString(text, forType: .string)
+        guard transient else { return }
+        pasteboard.setData(Data(), forType: .init("org.nspasteboard.TransientType"))
+        pasteboard.setData(Data(), forType: .init("org.nspasteboard.ConcealedType"))
     }
 
     private static func pasteViaClipboard(_ text: String, onSettled: @escaping (Bool) -> Void) {

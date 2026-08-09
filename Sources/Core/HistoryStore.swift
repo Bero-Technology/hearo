@@ -44,17 +44,41 @@ final class HistoryStore: ObservableObject {
     }
 
     func add(_ entry: HistoryEntry) {
+        let config = ConfigStore.shared.config
+        guard config.keepHistory else { return }
+
         entries.insert(entry, at: 0)
+
+        // Trimming rewrites the file, so only do it when the limit is actually crossed; the common
+        // path stays a single append.
+        let limit = config.historyLimit
+        if limit > 0, entries.count > limit {
+            entries = Array(entries.prefix(limit))
+            rewrite()
+            return
+        }
+
         guard var line = try? encoder.encode(entry) else { return }
         line.append(0x0A)
-        if FileManager.default.fileExists(atPath: url.path),
-           let handle = try? FileHandle(forWritingTo: url) {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: url.path), let handle = try? FileHandle(forWritingTo: url) {
             defer { try? handle.close() }
             _ = try? handle.seekToEnd()
             try? handle.write(contentsOf: line)
         } else {
-            try? line.write(to: url, options: .atomic)
+            // First write. Create it 0600 before anything goes in — this file is a plaintext record
+            // of every sentence the user has spoken, and the default 0644 makes it readable by any
+            // other account and any process on the machine.
+            writePrivately(line, to: url)
         }
+    }
+
+    /// Delete the file and forget everything. Used by the "don't keep history" switch, because
+    /// turning the setting off while leaving the existing log on disk would be a lie.
+    func purge() {
+        entries = []
+        try? FileManager.default.removeItem(at: url)
+        L("history purged")
     }
 
     func delete(_ entry: HistoryEntry) {
@@ -64,7 +88,7 @@ final class HistoryStore: ObservableObject {
 
     func clearAll() {
         entries = []
-        try? Data().write(to: url, options: .atomic)
+        writePrivately(Data(), to: url)
     }
 
     private func rewrite() {
@@ -74,7 +98,7 @@ final class HistoryStore: ObservableObject {
             line.append(0x0A)
             blob.append(line)
         }
-        try? blob.write(to: url, options: .atomic)
+        writePrivately(blob, to: url)
     }
 
     /// Rough "words dictated" counter — CJK has no spaces, so count runs of CJK as characters.
