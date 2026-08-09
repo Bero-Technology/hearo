@@ -42,6 +42,8 @@ enum TextInjector {
     /// Only ask once per launch — the right moment is the first insert that couldn't happen,
     /// not every startup.
     nonisolated(unsafe) private static var promptedForTrust = false
+    /// Same, for the one time we take over the screen to explain the problem.
+    nonisolated(unsafe) private static var explainedMissingTrust = false
 
     static func openAccessibilitySettings() {
         let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
@@ -59,8 +61,10 @@ enum TextInjector {
 
         guard isTrusted else {
             copyToClipboard(text)
-            L("no Accessibility permission — left text on the clipboard")
+            L("no Accessibility permission — left text on the clipboard"
+                + (CodeSignature.grantsDieOnRebuild ? " (ad-hoc build: a rebuild invalidates the grant)" : ""))
             requestTrustOnce()
+            explainMissingTrustOnce()
             return .clipboardOnly(.noPermission)
         }
 
@@ -162,7 +166,19 @@ enum TextInjector {
         // element knows perfectly well — asking the frontmost app directly is a second,
         // independent route to the same field.
         guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return nil }
-        return editableFocus(of: AXUIElementCreateApplication(pid))
+        let app = AXUIElementCreateApplication(pid)
+        if let element = editableFocus(of: app) { return element }
+        // And a third: a few apps answer kAXFocusedUIElement on the window but not on the
+        // application. Cheap to ask, and the payoff is a direct write instead of a ⌘V.
+        guard let window = copyElement(app, kAXFocusedWindowAttribute) else { return nil }
+        return editableFocus(of: window)
+    }
+
+    private static func copyElement(_ parent: AXUIElement, _ attribute: String) -> AXUIElement? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(parent, attribute as CFString, &value) == .success,
+              let value, CFGetTypeID(value as CFTypeRef) == AXUIElementGetTypeID() else { return nil }
+        return (value as! AXUIElement)
     }
 
     private static func editableFocus(of root: AXUIElement) -> AXUIElement? {
@@ -272,6 +288,19 @@ enum TextInjector {
         promptedForTrust = true
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
         _ = AXIsProcessTrustedWithOptions(options)
+    }
+
+    /// The system prompt is not enough on its own, for two reasons: it is fired at launch, when
+    /// nobody is looking, and for a rebuilt ad-hoc build it sends you to a checkbox that is
+    /// *already ticked*. So the first dictation that lands on the clipboard instead of in the
+    /// app opens our own settings, which can actually say what happened.
+    ///
+    /// Once per launch. Stealing focus is a real cost, but it is paid only when the text did not
+    /// go where it was supposed to and the pill's two seconds are the only other explanation.
+    private static func explainMissingTrustOnce() {
+        guard !explainedMissingTrust else { return }
+        explainedMissingTrust = true
+        NotificationCenter.default.post(name: .hearoAccessibilityBlocked, object: nil)
     }
 
     // MARK: - Keystroke

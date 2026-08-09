@@ -50,6 +50,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             .sink { [weak self] _ in self?.openVocabulary() }
             .store(in: &subscriptions)
 
+        // A transcript that could not be inserted is a dead end unless someone says why.
+        NotificationCenter.default.publisher(for: .hearoAccessibilityBlocked)
+            .sink { [weak self] _ in self?.openSettings() }
+            .store(in: &subscriptions)
+
         applyDockIcon(ConfigStore.shared.config.showDockIcon)
         LoginItem.set(enabled: ConfigStore.shared.config.launchAtLogin)
         Permissions.shared.startWatching()
@@ -277,9 +282,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else {
             add(to: menu, title: "开始听写", action: #selector(startDictation))
         }
-        let holds = ConfigStore.shared.config.fnHoldToTalk && ConfigStore.shared.config.hotkey.usesFn
-        let hint = NSMenuItem(title: holds ? "按住 fn 说话 · \(hotkey) 免手持" : "按住 \(hotkey) 说话",
-                              action: nil, keyEquivalent: "")
+        // A hotkey that did not register makes this whole app look broken and silent: the key does
+        // nothing and the only explanation lives in a settings window nobody has a reason to open.
+        // Say it here, where the user goes when the key does not work.
+        let title: String
+        if let problem = HotkeyManager.shared.problem {
+            title = "⚠︎ \(problem.message)"
+        } else if ConfigStore.shared.config.fnHoldToTalk && ConfigStore.shared.config.hotkey.usesFn {
+            title = "按住 fn 说话 · \(hotkey) 免手持"
+        } else {
+            title = "按住 \(hotkey) 说话"
+        }
+        let hint = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         hint.isEnabled = false
         menu.addItem(hint)
 

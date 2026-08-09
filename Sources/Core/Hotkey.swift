@@ -47,7 +47,7 @@ final class HotkeyManager {
     private(set) var problem: Problem?
     var isRegistered: Bool { problem == nil }
 
-    private let signature: OSType = 0x51_55_4C_4C // 'QULL'
+    private let signature: OSType = 0x48_45_41_52 // 'HEAR'
     private var hotKeyRef: EventHotKeyRef?
     private var handlerRef: EventHandlerRef?
 
@@ -164,7 +164,7 @@ final class HotkeyManager {
     }
 
     /// Readable from the C callback (which is not main-actor isolated).
-    nonisolated var signatureForCallback: OSType { 0x51_55_4C_4C }
+    nonisolated var signatureForCallback: OSType { 0x48_45_41_52 }
 }
 
 /// The fn-combo backend: a session-level event tap that swallows exactly one chord.
