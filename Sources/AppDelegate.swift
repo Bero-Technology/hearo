@@ -49,6 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             .sink { [weak self] _ in self?.openVocabulary() }
             .store(in: &subscriptions)
 
+        applyDockIcon(ConfigStore.shared.config.showDockIcon)
         LoginItem.set(enabled: ConfigStore.shared.config.launchAtLogin)
 
         if ConfigStore.shared.config.autoInsert {
@@ -69,6 +70,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         HotkeyManager.shared.unregister()
+    }
+
+    /// `open -a Hearo`, or a click on the Dock icon, opens settings.
+    ///
+    /// This is the escape hatch for an app with no window and, on a full menu bar, no status item
+    /// either: there is always one command that gets you back to the settings window.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        openSettings()
+        return true
+    }
+
+    /// A Dock icon means a normal app menu too, so `⌘,` and the windows work the way people expect.
+    func applyDockIcon(_ show: Bool) {
+        NSApp.setActivationPolicy(show ? .regular : .accessory)
+        if show {
+            // Switching policy while running leaves the app behind the frontmost one; without
+            // this the Dock icon appears with no way to tell it worked.
+            NSApp.activate(ignoringOtherApps: true)
+        }
     }
 
     // MARK: - Hotkey
@@ -144,6 +164,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let appItem = NSMenuItem()
         let appMenu = NSMenu()
         addStandard(to: appMenu, title: "关于 \(AppInfo.name)", action: #selector(showAbout))
+        appMenu.addItem(.separator())
+        addStandard(to: appMenu, title: "设置…", action: #selector(openSettings), key: ",")
+        addStandard(to: appMenu, title: "词汇表…", action: #selector(openVocabulary), key: "V")
+        addStandard(to: appMenu, title: "听写历史…", action: #selector(openHistory), key: "H")
         appMenu.addItem(.separator())
         addStandard(to: appMenu, title: "关闭窗口", action: #selector(NSWindow.performClose(_:)), key: "w")
         addStandard(to: appMenu, title: "隐藏 \(AppInfo.name)", action: #selector(NSApplication.hide(_:)), key: "h")

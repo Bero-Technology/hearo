@@ -200,6 +200,11 @@ struct SettingsView: View {
                         get: { store.config.launchAtLogin },
                         set: { store.config.launchAtLogin = $0; LoginItem.set(enabled: $0) }
                     ))
+                    Toggle("在 Dock 里显示图标", isOn: Binding(
+                        get: { store.config.showDockIcon },
+                        set: { store.config.showDockIcon = $0; dockIcon(show: $0) }
+                    ))
+                    caption("默认只在菜单栏。但菜单栏满了的时候 macOS 会**静默丢掉**第三方图标 —— 不警告、也不给个溢出入口 —— 这个 app 就彻底没有入口了。开着 Dock 图标是一条稳的回路；任何时候在终端跑 `open -a Hearo` 也能把这个设置窗口叫出来。")
                 }
 
                 section("权限") {
@@ -341,6 +346,10 @@ struct SettingsView: View {
             case .failure(let failure): keyCheck = .failed(failure.errorDescription ?? "验证失败")
             }
         }
+    }
+
+    private func dockIcon(show: Bool) {
+        (NSApp.delegate as? AppDelegate)?.applyDockIcon(show)
     }
 
     private func openMicrophoneSettings() {

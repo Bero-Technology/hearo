@@ -158,6 +158,12 @@ struct AppConfig: Codable, Equatable {
     var holdThresholdMs = 350
     var endpointDetection = true
     var launchAtLogin = false
+    /// Show a Dock icon and a normal app menu.
+    ///
+    /// Off by default because a menu-bar-only app is the whole shape of this thing. But a crowded
+    /// menu bar makes macOS *silently* drop third-party status items — no warning, no overflow
+    /// affordance — and then the app has no reachable UI at all. This is the way back in.
+    var showDockIcon = false
 
     /// Legacy plain list, migrated into VocabularyStore on first launch and then left empty.
     var vocabulary: [String] = []
@@ -201,6 +207,7 @@ struct AppConfig: Codable, Equatable {
         holdThresholdMs = try c.decodeIfPresent(Int.self, forKey: .holdThresholdMs) ?? d.holdThresholdMs
         endpointDetection = try c.decodeIfPresent(Bool.self, forKey: .endpointDetection) ?? d.endpointDetection
         launchAtLogin = try c.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? d.launchAtLogin
+        showDockIcon = try c.decodeIfPresent(Bool.self, forKey: .showDockIcon) ?? d.showDockIcon
         vocabulary = try c.decodeIfPresent([String].self, forKey: .vocabulary) ?? d.vocabulary
         contextNotes = try c.decodeIfPresent(String.self, forKey: .contextNotes) ?? d.contextNotes
         corrections = try c.decodeIfPresent([Correction].self, forKey: .corrections) ?? d.corrections
