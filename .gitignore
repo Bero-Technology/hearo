@@ -1,3 +1,7 @@
 build/
 .DS_Store
 *.swiftmodule
+
+# Live2D runtime and sample models: Cubism Core is proprietary and the sample characters are
+# Live2D's. Downloaded per-machine by Tools/fetch-live2d.sh, never committed.
+Live2D/

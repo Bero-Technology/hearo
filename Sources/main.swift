@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 // Doubles as CI's smoke test: it forces every framework this binary links to load.
 if CommandLine.arguments.contains("--version") {
@@ -25,6 +26,37 @@ let previewKit: String? = CommandLine.arguments.firstIndex(of: "--preview")
 /// as well.
 let petOnly = CommandLine.arguments.contains("--pet")
 
+/// A synthetic speech envelope for the Live2D spike: syllables inside an arc, then silence.
+@MainActor
+final class SpikeVoice: ObservableObject {
+    @Published var level: CGFloat = 0
+    private var clock: Double = 0
+    init() {
+        let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.clock += 1.0 / 30
+                let cycle = self.clock.truncatingRemainder(dividingBy: 5.2)
+                self.level = cycle < 4
+                    ? CGFloat(min(1, abs(sin(cycle * 7)) * abs(sin(cycle * 1.6)) * 1.4))
+                    : 0
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+    }
+}
+
+private struct SpikeLive2D: View {
+    let bundle: URL
+    @ObservedObject var voice: SpikeVoice
+    var body: some View { Live2DView(bundle: bundle, level: voice.level) }
+}
+
+/// `--live2d <dir>` renders a Cubism model on its own, so the runtime can be judged before any of
+/// it is wired into the app.
+let live2dPath: String? = CommandLine.arguments.firstIndex(of: "--live2d")
+    .flatMap { CommandLine.arguments.indices.contains($0 + 1) ? CommandLine.arguments[$0 + 1] : nil }
+
 let importPath: String? = CommandLine.arguments.firstIndex(of: "--import")
     .flatMap { CommandLine.arguments.indices.contains($0 + 1) ? CommandLine.arguments[$0 + 1] : nil }
 
@@ -35,7 +67,7 @@ MainActor.assumeIsolated {
     // command line modes do neither — they render a window or write a folder and exit — so they are
     // allowed alongside the running app. Listing them one by one is how --import ended up blocked
     // by a guard written for a problem it does not have.
-    let oneShot = previewing || petOnly || importPath != nil
+    let oneShot = previewing || petOnly || live2dPath != nil || importPath != nil
     let others = oneShot ? [] : NSRunningApplication.runningApplications(withBundleIdentifier: AppInfo.bundleID)
         .filter { $0 != NSRunningApplication.current }
     if let existing = others.first {
@@ -59,6 +91,37 @@ MainActor.assumeIsolated {
             print("install failed: \(error.localizedDescription)")
             exit(1)
         }
+    }
+    if let live2dPath {
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 420, height: 560),
+                            styleMask: [.borderless, .nonactivatingPanel],
+                            backing: .buffered, defer: false)
+        panel.isFloatingPanel = true
+        panel.level = .floating
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.hasShadow = false
+        panel.collectionBehavior = [.canJoinAllSpaces, .ignoresCycle]
+        // A constant `level` is pushed once and never again, because SwiftUI only calls
+        // updateNSView when something changed — and that one push lands before the page has defined
+        // its receiver, so it is swallowed. Driving it proves the whole chain instead of the first
+        // frame of it.
+        let voice = SpikeVoice()
+        let host = NSHostingView(rootView: SpikeLive2D(bundle: URL(fileURLWithPath: live2dPath), voice: voice))
+        host.frame = NSRect(x: 0, y: 0, width: 420, height: 560)
+        panel.contentView = host
+        if let screen = NSScreen.main {
+            panel.setFrameOrigin(NSPoint(x: screen.frame.midX - 210,
+                                         y: screen.visibleFrame.minY + 40))
+        }
+        panel.orderFrontRegardless()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 90) { NSApp.terminate(nil) }
+        _ = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { event in
+            if event.keyCode == 53 { MainActor.assumeIsolated { NSApp.terminate(nil) } }
+        }
+        L("live2d spike: 90s, Esc to quit")
+        app.run()
+        exit(0)
     }
     if petOnly {
         let engine = DictationEngine()
