@@ -11,6 +11,16 @@ struct SidekickView: View {
     let levels: [CGFloat]
     /// Height of the character in points.
     var height: CGFloat = 44
+    /// Width of the box. Nil means square, which is right for the pill; character art is portrait,
+    /// so a desktop pet needs to say otherwise or the sides get cut.
+    var width: CGFloat?
+    /// Apply the manifest's crop.
+    ///
+    /// The crop exists to frame a bust for a 30pt HUD, where a full-length figure is a person two
+    /// inches tall. A desktop pet is the opposite situation: it has room, and cutting the character
+    /// off at the chest is exactly what makes it look like a sticker instead of someone standing
+    /// on your desk.
+    var cropped: Bool = true
 
     /// Smoothed voice level. The raw signal is far too jittery to drive a face: a mouth following
     /// it directly chatters, and chattering reads as broken rather than as speech.
@@ -25,7 +35,7 @@ struct SidekickView: View {
                     image(for: layer)
                 }
             }
-            .frame(width: height * CGFloat(kit.manifest.scale),
+            .frame(width: width ?? height * CGFloat(kit.manifest.scale),
                    height: height * CGFloat(kit.manifest.scale))
         }
     }
@@ -63,7 +73,7 @@ struct SidekickView: View {
                 .resizable()
                 .interpolation(.high)
                 .aspectRatio(contentMode: .fit)
-                .modifier(CropTo(kit.manifest.crop))
+                .modifier(CropTo(cropped ? kit.manifest.crop : nil))
                 .offset(y: offsetY(for: layer))
                 .rotationEffect(.degrees(rotation(for: layer)), anchor: .bottom)
                 .scaleEffect(scale(for: layer), anchor: .bottom)

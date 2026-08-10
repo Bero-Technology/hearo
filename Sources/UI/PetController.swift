@@ -12,7 +12,7 @@ import SwiftUI
 /// This class owns the window and the clock. Everything about *what the pet does* lives in
 /// `PetBehavior`, which knows nothing about AppKit and is tested without a screen.
 @MainActor
-final class PetController {
+final class PetController: NSObject {
     static let shared = PetController()
 
     private var panel: NSPanel?
@@ -23,11 +23,12 @@ final class PetController {
     private let model = PetModel()
     private weak var engine: DictationEngine?
 
-    /// Big enough to have a face at arm's length. The pill is 30pt; a pet the same size reads as a
-    /// decoration on the pill rather than as something living on the desk.
-    private let size = NSSize(width: 108, height: 108)
+    /// Portrait, because characters are. A square box either letterboxes a standing figure down to
+    /// nothing or crops its sides off, and both read as "the picture is broken" rather than as a
+    /// framing choice.
+    private let size = NSSize(width: 168, height: 232)
 
-    private init() {}
+    private override init() { super.init() }
 
     func attach(_ engine: DictationEngine) {
         self.engine = engine
@@ -56,13 +57,20 @@ final class PetController {
         panel.backgroundColor = .clear
         panel.isOpaque = false
         panel.hasShadow = false
-        panel.ignoresMouseEvents = true
+        // The pet is a thing you touch: right-click switches character, and picking it up (A5)
+        // needs this too. The cost is honest and worth naming — the window's rectangle now swallows
+        // clicks meant for whatever is behind it. Shimeji solves this with per-pixel hit testing;
+        // until we do, the box is kept as tight around the character as the art allows.
+        panel.ignoresMouseEvents = false
         panel.hidesOnDeactivate = false
         panel.animationBehavior = .none
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .stationary]
 
         let host = NSHostingView(rootView: PetView(model: model, engine: engine))
         host.frame = NSRect(origin: .zero, size: size)
+        let menu = NSMenu()
+        menu.delegate = self
+        host.menu = menu
         panel.contentView = host
         self.panel = panel
 
@@ -117,6 +125,54 @@ final class PetController {
     }
 }
 
+// MARK: - Right-click menu
+
+extension PetController: NSMenuDelegate {
+    /// Rebuilt every time it opens rather than once at startup: a character installed while the pet
+    /// is walking around should be in the list without restarting anything.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let current = ConfigStore.shared.config.sidekick
+
+        menu.addItem(withTitle: "切换角色", action: nil, keyEquivalent: "")
+        for (title, id) in characters() {
+            let item = NSMenuItem(title: "  \(title)", action: #selector(chooseCharacter(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = id
+            item.state = (id == current) ? .on : .off
+            menu.addItem(item)
+        }
+        menu.addItem(.separator())
+        add(menu, "设置…", #selector(openSettings))
+        add(menu, "关闭桌宠", #selector(turnOff))
+    }
+
+    private func characters() -> [(String, String)] {
+        [("猫（内置）", Builtin.cat), ("女孩（内置）", Builtin.girl)]
+            + SidekickStore.shared.kits.map { ($0.manifest.name, $0.id) }
+    }
+
+    private func add(_ menu: NSMenu, _ title: String, _ action: Selector) {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+        item.target = self
+        menu.addItem(item)
+    }
+
+    @objc private func chooseCharacter(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        ConfigStore.shared.config.sidekick = id
+        L("pet character: \(id.isEmpty ? "内置猫" : id)")
+    }
+
+    @objc private func openSettings() {
+        NotificationCenter.default.post(name: .hearoOpenSettings, object: nil)
+    }
+
+    @objc private func turnOff() {
+        stop()
+    }
+}
+
 /// The slice of behaviour SwiftUI needs. Kept tiny: the view should not be able to reach in and
 /// change where the pet is.
 @MainActor
@@ -147,9 +203,10 @@ private struct PetView: View {
     }
 
     @ViewBuilder private var character: some View {
-        let height: CGFloat = 96
+        let height: CGFloat = 216
         if let kit = installed.kits.first(where: { $0.id == store.config.sidekick }) {
-            SidekickView(kit: kit, levels: levels, height: height)
+            // Uncropped: on the desk there is room for the whole character.
+            SidekickView(kit: kit, levels: levels, height: height, width: 168, cropped: false)
         } else if store.config.sidekick == Builtin.girl {
             DrawnSidekick(levels: levels, height: height)
         } else {
