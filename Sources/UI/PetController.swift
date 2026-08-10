@@ -220,6 +220,7 @@ extension PetController: NSMenuDelegate {
 
     private func characters() -> [(String, String)] {
         [("猫（内置）", Builtin.cat), ("女孩（内置）", Builtin.girl)]
+            + Live2DView.installedModels().map { ("\($0)（Live2D）", Builtin.live2dPrefix + $0) }
             + SidekickStore.shared.kits.map { ($0.manifest.name, $0.id) }
     }
 
@@ -348,7 +349,12 @@ private struct PetView: View {
 
     @ViewBuilder private var character: some View {
         let height: CGFloat = 216
-        if let kit = installed.kits.first(where: { $0.id == store.config.sidekick }) {
+        if let model = Builtin.live2dModel(of: store.config.sidekick), Live2DView.isAvailable {
+            // The one number that crosses into JavaScript. Everything else the model does — breath,
+            // sway, blink — is computed on the far side, where it can be interpolated per frame
+            // instead of once per SwiftUI update.
+            Live2DView(model: model, level: levels.last ?? 0)
+        } else if let kit = installed.kits.first(where: { $0.id == store.config.sidekick }) {
             // Uncropped: on the desk there is room for the whole character.
             SidekickView(kit: kit, levels: levels, height: height, width: 168, cropped: false)
         } else if store.config.sidekick == Builtin.girl {

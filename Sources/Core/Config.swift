@@ -129,6 +129,13 @@ enum Builtin {
     /// The default. Empty string so an untouched config already means "the cat".
     static let cat = ""
     static let girl = "builtin.girl"
+    /// A Cubism model, by folder name: `live2d:Hiyori`. Prefixed rather than given its own setting
+    /// so "which character" stays one question with one answer, however the character is drawn.
+    static let live2dPrefix = "live2d:"
+
+    static func live2dModel(of id: String) -> String? {
+        id.hasPrefix(live2dPrefix) ? String(id.dropFirst(live2dPrefix.count)) : nil
+    }
 }
 
 enum PillStyle: String, Codable, CaseIterable {

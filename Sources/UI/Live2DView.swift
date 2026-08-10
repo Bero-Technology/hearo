@@ -8,18 +8,30 @@ import WebKit
 /// URL cannot walk out of it — the page is ours today, but a character pack is not, and a renderer
 /// that can be talked into reading arbitrary files is a very short step from one that does.
 private final class FileServer: NSObject, WKURLSchemeHandler {
-    private let root: URL
+    /// Searched in order. Two of them, because the page and what it renders have different owners:
+    /// `pet.html` is ours and lives in the app bundle where it is versioned with the code, while the
+    /// Cubism runtime and the characters are downloaded per-machine and must never be committed.
+    private let roots: [URL]
 
-    init(root: URL) {
-        self.root = root.standardizedFileURL
+    init(roots: [URL]) {
+        self.roots = roots.map(\.standardizedFileURL)
         super.init()
     }
 
     func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
         guard let url = task.request.url else { return task.didFailWithError(Failure.notFound) }
         let relative = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        let file = root.appendingPathComponent(relative).standardizedFileURL
-        guard file.path.hasPrefix(root.path), let data = try? Data(contentsOf: file) else {
+        var found: (URL, Data)?
+        for root in roots {
+            let file = root.appendingPathComponent(relative).standardizedFileURL
+            // Resolved first, then checked to still be inside the root, so `..` in a URL cannot walk
+            // out of it. The page is ours today; a character pack downloaded from a stranger is not.
+            guard file.path.hasPrefix(root.path + "/"), let data = try? Data(contentsOf: file) else { continue }
+            found = (file, data)
+            break
+        }
+        guard let (file, data) = found else {
+            L("live2d: 404 \(relative)")
             return task.didFailWithError(Failure.notFound)
         }
         let response = URLResponse(
@@ -65,10 +77,37 @@ private final class FileServer: NSObject, WKURLSchemeHandler {
 /// The known cost, stated up front: a WebView is heavier than a `Canvas`, and this one runs a
 /// WebGL context for as long as the pet is on screen.
 struct Live2DView: NSViewRepresentable {
-    /// Directory holding `pet.html`, `lib/` and `model/`.
-    let bundle: URL
+    /// Which character, by folder name under `model/`.
+    let model: String
     /// 0…1, newest sample. Drives the mouth.
     var level: CGFloat
+
+    /// Where the downloaded runtime and characters live. Written by Tools/fetch-live2d.sh.
+    static var assets: URL {
+        AppInfo.supportDir.appendingPathComponent("Live2D", isDirectory: true)
+    }
+
+    /// Our page, versioned alongside the code that drives it.
+    static var page: URL? {
+        Bundle.main.resourceURL?.appendingPathComponent("live2d", isDirectory: true)
+    }
+
+    /// The characters this machine actually has.
+    static func installedModels() -> [String] {
+        let dir = assets.appendingPathComponent("model", isDirectory: true)
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+        return names.filter {
+            FileManager.default.fileExists(
+                atPath: dir.appendingPathComponent($0).appendingPathComponent("\($0).model3.json").path
+            )
+        }.sorted()
+    }
+
+    static var isAvailable: Bool {
+        FileManager.default.fileExists(
+            atPath: assets.appendingPathComponent("lib/live2dcubismcore.min.js").path
+        ) && page != nil
+    }
 
     /// The scheme the page is served under. Anything but file://, which is the point.
     static let scheme = "hearolive2d"
@@ -97,7 +136,9 @@ struct Live2DView: NSViewRepresentable {
         // `allowFileAccessFromFileURLs` through KVC on a private preference; that turns off a
         // security boundary process-wide to fix one fetch. A scheme handler is the supported answer:
         // same directory, ordinary origin rules, no switch thrown.
-        config.setURLSchemeHandler(FileServer(root: bundle), forURLScheme: Self.scheme)
+        config.setURLSchemeHandler(
+            FileServer(roots: [Self.page, Self.assets].compactMap { $0 }), forURLScheme: Self.scheme
+        )
         // Injected before the page's own scripts so nothing that fails at load time is missed.
         config.userContentController.addUserScript(WKUserScript(
             source: """
@@ -134,7 +175,8 @@ struct Live2DView: NSViewRepresentable {
         // into a web inspector.
         web.allowsMagnification = false
 
-        if let url = URL(string: "\(Self.scheme)://local/pet.html") {
+        let wanted = model.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? model
+        if let url = URL(string: "\(Self.scheme)://local/pet.html?model=\(wanted)") {
             web.load(URLRequest(url: url))
         }
         return web

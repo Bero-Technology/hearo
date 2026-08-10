@@ -47,13 +47,13 @@ final class SpikeVoice: ObservableObject {
 }
 
 private struct SpikeLive2D: View {
-    let bundle: URL
+    let model: String
     @ObservedObject var voice: SpikeVoice
-    var body: some View { Live2DView(bundle: bundle, level: voice.level) }
+    var body: some View { Live2DView(model: model, level: voice.level) }
 }
 
-/// `--live2d <dir>` renders a Cubism model on its own, so the runtime can be judged before any of
-/// it is wired into the app.
+/// `--live2d <model>` renders one Cubism character on its own, so the runtime can be judged
+/// without a microphone, a socket or a permission grant.
 let live2dPath: String? = CommandLine.arguments.firstIndex(of: "--live2d")
     .flatMap { CommandLine.arguments.indices.contains($0 + 1) ? CommandLine.arguments[$0 + 1] : nil }
 
@@ -107,7 +107,7 @@ MainActor.assumeIsolated {
         // its receiver, so it is swallowed. Driving it proves the whole chain instead of the first
         // frame of it.
         let voice = SpikeVoice()
-        let host = NSHostingView(rootView: SpikeLive2D(bundle: URL(fileURLWithPath: live2dPath), voice: voice))
+        let host = NSHostingView(rootView: SpikeLive2D(model: live2dPath, voice: voice))
         host.frame = NSRect(x: 0, y: 0, width: 420, height: 560)
         panel.contentView = host
         if let screen = NSScreen.main {

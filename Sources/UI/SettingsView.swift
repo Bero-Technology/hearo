@@ -248,6 +248,9 @@ struct SettingsView: View {
                         )) {
                             Text("猫（内置）").tag(Builtin.cat)
                             Text("女孩（内置）").tag(Builtin.girl)
+                            ForEach(Live2DView.installedModels(), id: \.self) { name in
+                                Text("\(name)（Live2D）").tag(Builtin.live2dPrefix + name)
+                            }
                             ForEach(installed.kits, id: \.id) { kit in
                                 Text(kit.manifest.name).tag(kit.id)
                             }

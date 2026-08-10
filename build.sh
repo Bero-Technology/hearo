@@ -60,6 +60,9 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 PLIST
 
 [[ -f Resources/AppIcon.icns ]] && cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+# The Live2D page is ours and belongs in the bundle. The runtime and the characters it loads are
+# downloaded per-machine by Tools/fetch-live2d.sh and deliberately are not here.
+[[ -d Resources/live2d ]] && cp -R Resources/live2d "$APP/Contents/Resources/live2d"
 
 SOURCES=$(find Sources -name '*.swift' | sort)
 FRAMEWORKS=(-framework AppKit -framework SwiftUI -framework AVFoundation
