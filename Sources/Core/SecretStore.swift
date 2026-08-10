@@ -155,6 +155,55 @@ enum SecretStore {
 
     // MARK: - Keychain backend
 
+    /// What the keychain actually said.
+    ///
+    /// "Not stored" and "could not answer" are different facts and need different reactions:
+    /// the first means ask the user for a key, the second means try again. Collapsing both into
+    /// `nil` is how the app came to tell someone 先配置 Soniox API Key about a key that was sitting
+    /// in their keychain the whole time — and it only surfaced once the plaintext file that used to
+    /// paper over it was cleaned up.
+    enum Outcome {
+        case value(String)
+        case missing
+        case unavailable(OSStatus)
+    }
+
+    static func readDetailed(_ account: Account = .soniox) -> Outcome {
+        guard usesKeychain else {
+            if let value = readFile(account.rawValue), !value.isEmpty { return .value(value) }
+            return .missing
+        }
+        return readKeychainDetailed(account: account.rawValue)
+    }
+
+    private static func readKeychainDetailed(
+        service: String = AppInfo.bundleID, account: String = Account.soniox.rawValue
+    ) -> Outcome {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        switch status {
+        case errSecSuccess:
+            guard let data = item as? Data, let text = String(data: data, encoding: .utf8) else {
+                return .unavailable(status)
+            }
+            return text.isEmpty ? .missing : .value(text)
+        case errSecItemNotFound:
+            return .missing
+        default:
+            // Locked keychain, a denied prompt, a transient failure — all recoverable, none of them
+            // "the user never gave us a key".
+            L("keychain read failed (OSStatus \(status)) — treating it as unknown, not as empty")
+            return .unavailable(status)
+        }
+    }
+
     private static func readKeychain(
         service: String = AppInfo.bundleID, account: String = Account.soniox.rawValue
     ) -> String? {

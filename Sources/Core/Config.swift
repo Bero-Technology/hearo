@@ -303,13 +303,32 @@ final class ConfigStore: ObservableObject {
         }
     }
 
-    private func loadKeyInBackground() {
+    private func loadKeyInBackground(attempt: Int = 0) {
         DispatchQueue.global(qos: .userInitiated).async {
             var adopted = false
-            var key = SecretStore.read() ?? ""
-            if key.isEmpty, let inherited = Self.adoptExistingKey() {
-                key = inherited
-                adopted = true
+            var key = ""
+            switch SecretStore.readDetailed() {
+            case .value(let stored):
+                key = stored
+            case .unavailable:
+                // Declaring the credential "ready and empty" here is what makes the next press say
+                // 先配置 Soniox API Key about a key that is stored — and, having said it, the app
+                // stays wrong until something else happens to re-read. Try again instead; only give
+                // up out loud.
+                guard attempt < 3 else {
+                    L("keychain never answered after \(attempt) tries — treating the key as unset")
+                    break
+                }
+                let backoff = pow(2.0, Double(attempt)) * 0.5
+                DispatchQueue.main.asyncAfter(deadline: .now() + backoff) {
+                    MainActor.assumeIsolated { self.loadKeyInBackground(attempt: attempt + 1) }
+                }
+                return
+            case .missing:
+                if let inherited = Self.adoptExistingKey() {
+                    key = inherited
+                    adopted = true
+                }
             }
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
