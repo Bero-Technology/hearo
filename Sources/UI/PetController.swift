@@ -37,7 +37,11 @@ final class PetController: NSObject {
     /// Portrait, because characters are. A square box either letterboxes a standing figure down to
     /// nothing or crops its sides off, and both read as "the picture is broken" rather than as a
     /// framing choice.
-    private let size = NSSize(width: 168, height: 232)
+    private static let boxSize = NSSize(
+        width: Design.characterHeight * 0.92 / Design.characterFill,
+        height: Design.characterHeight / Design.characterFill
+    )
+    private var size: NSSize { Self.boxSize }
 
     private override init() { super.init() }
 
@@ -223,6 +227,9 @@ final class PetController: NSObject {
                      box.minX, box.minY, box.width, box.height))
         }
         figureBox = box
+        // Plus a little, so the very bottom of the silhouette clears the window edge rather than
+        // leaving a sliver of foot showing on the baseline.
+        model.travel = box.height * size.height + 12
     }
 
     fileprivate func beginDrag() {
@@ -275,9 +282,11 @@ final class PetController: NSObject {
     /// disagree the cat climbs out of thin air next to the bar.
     private static func perch(on screen: NSScreen) -> CGPoint {
         CGPoint(
-            // Off to the left of the capsule's centre: climbing out dead behind it would put the
-            // character's head under the waveform, hiding both.
-            x: screen.frame.midX - 210,
+            // Clear of the capsule's left end by one gap, rather than an arbitrary offset.
+            // Climbing out dead behind it would put the character's head under the waveform,
+            // hiding both; parking it far away would make them two unrelated objects.
+            x: screen.frame.midX - Design.pillCollapsedWidth / 2
+                - Design.characterGap - Self.boxSize.width / 2,
             // A third of the way up the capsule, not on top of it. The pet window sits below the
             // pill's level, so anything at or under this line is covered by the capsule — which is
             // what makes it read as coming out from *behind* the bar rather than standing on it.
@@ -440,6 +449,8 @@ final class PetModel: ObservableObject {
     @Published var exit: Double = 0
     /// The letter's progress, nil when there is none.
     @Published var letter: Double?
+    /// How far the character has to move down to be out of sight — its own height, measured.
+    @Published var travel: CGFloat = 240
 }
 
 private struct PetView: View {
@@ -467,10 +478,11 @@ private struct PetView: View {
                 // Below the floor until it has dug its way out. The window's bottom edge sits on
                 // the floor line, so anything pushed past it is simply not drawn — which is the
                 // entire trick behind "coming up out of the ground".
-                // A whole body's worth of travel: at rise 0 the character is entirely below the
-                // window's bottom edge, which is parked on the pill's baseline, so nothing of it
-                // shows until it starts climbing.
-                .offset(x: model.exit * 150, y: (1 - model.rise) * 232)
+                // Travel is the figure's own height, not the window's. The window has margin around
+                // the character — it has to, or a wide pose clips — and travelling the full window
+                // height means the climb is longer than the thing climbing, which reads as a big
+                // gesture for a small character.
+                .offset(x: model.exit * 150, y: (1 - model.rise) * model.travel)
                 .opacity(1 - model.exit)
                 // The pill's own arrival spring. Sharing the constant rather than copying its
                 // numbers is the point: when the HUD's timing is retuned the pet follows, and the
@@ -490,7 +502,9 @@ private struct PetView: View {
 
     private var character: some View {
         CharacterView(id: store.config.sidekick, levels: levels,
-                      height: 216, width: 168, cropped: false,
+                      height: Design.characterHeight,
+                      width: Design.characterHeight * 0.92,
+                      cropped: false,
                       onFigureBox: { PetController.shared.report(figureBox: $0) })
     }
 }

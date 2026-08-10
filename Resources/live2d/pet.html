@@ -141,8 +141,15 @@ window.addEventListener('unhandledrejection', (ev) => fail(ev.reason));
     };
 
     const fit = () => {
-      // A little headroom, so hair that swings past the silhouette does not clip at the top.
-      const s = (app.renderer.height * 0.94) / figureHeight;
+      // Both dimensions, with margin. Fitting by height alone lets a wide figure — Wanko sits in a
+      // bowl, and plenty of characters stand with their arms out — run off the sides of the frame,
+      // and the result reads as "the picture is too big for its box" rather than as a crop.
+      // Both dimensions, and to a fraction of the frame rather than to the frame. Fitting by
+      // height alone lets a wide figure — Wanko sits in a bowl, plenty of characters stand with
+      // their arms out — run off the sides; fitting to 100% clips the moment anything moves.
+      const fill = 0.80;
+      const s = Math.min((app.renderer.height * fill) / figureHeight,
+                         (app.renderer.width * fill) / figureWidth);
       model.scale.set(s);
       // offsetY is already the anchor-to-*feet* distance. Subtracting the figure's height from it
       // as well pushes the whole character below the canvas — which is exactly what it did, and the

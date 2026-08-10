@@ -21,6 +21,22 @@ enum Design {
     static var waveformWidth: CGFloat { CGFloat(barCount) * barWidth + CGFloat(barCount - 1) * barGap }
 
     static let pillHeight: CGFloat = 30
+
+    /// The desktop character, sized against the pill rather than by eye.
+    ///
+    /// Four times the pill's height reads as a companion standing next to it. It started at seven,
+    /// where the decoration outweighed the thing carrying the information — and on a laptop screen a
+    /// 250pt window in the corner is not a mascot, it is a second app.
+    static var characterHeight: CGFloat { pillHeight * 4 }
+    /// The character is drawn *smaller* than its window, not fitted to it. Motion overshoots a
+    /// silhouette — hair swings, the letter is set down beside the feet — and a figure scaled to the
+    /// frame clips the moment it moves.
+    static let characterFill: CGFloat = 0.80
+    /// The capsule at rest: the waveform plus its padding. What the character stands beside.
+    static var pillCollapsedWidth: CGFloat { waveformWidth + pillPadding * 2 }
+    /// Between the capsule's end and the character's box. One gap, used by both, so the two are
+    /// spaced rather than merely near each other.
+    static let characterGap: CGFloat = 14
     static let pillPadding: CGFloat = 12
     /// Transparent room around the pill inside the panel, for the shadow and for growth.
     static let panelInset: CGFloat = 30
