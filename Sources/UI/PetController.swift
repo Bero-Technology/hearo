@@ -19,6 +19,12 @@ final class PetController: NSObject {
     private var timer: Timer?
     private var lastTick = Date()
     private var behavior = PetBehavior(position: .zero)
+    private var performance = PetPerformance()
+    /// Roaming is Shimeji's world — gravity, walls, random ideas. Performing is scored to one
+    /// dictation. They are different characters and must not run at the same time.
+    enum Mode { case roaming, performing }
+    private var mode: Mode = .performing
+    private var phaseSubscription: AnyCancellable?
     /// Published so SwiftUI redraws when the pet turns around.
     private let model = PetModel()
     private weak var engine: DictationEngine?
@@ -32,11 +38,35 @@ final class PetController: NSObject {
 
     func attach(_ engine: DictationEngine) {
         self.engine = engine
+        phaseSubscription = engine.$phase
+            .removeDuplicates()
+            .sink { [weak self] phase in self?.react(to: phase) }
+    }
+
+    /// The play, cued by what the app is actually doing.
+    ///
+    /// `.done` is the only cue that carries a letter — that is the moment text went into your
+    /// field, and the letter is that text. A failed session leaves without miming the delivery of
+    /// something that does not exist.
+    private func react(to phase: DictationEngine.Phase) {
+        guard mode == .performing else { return }
+        switch phase {
+        case .connecting, .listening:
+            if !isRunning { start() }
+            performance.cue(.begin)
+        case .done:
+            performance.cue(.deliver)
+        case .failed:
+            performance.cue(.dismiss)
+        case .finalizing, .polishing, .idle:
+            break
+        }
     }
 
     var isRunning: Bool { panel != nil }
 
-    func start() {
+    func start(mode requested: Mode = .performing) {
+        mode = requested
         guard panel == nil, let screen = NSScreen.main else { return }
         guard let engine else {
             L("desktop pet asked to start before attach() — nothing to react to")
@@ -66,18 +96,32 @@ final class PetController: NSObject {
         panel.animationBehavior = .none
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .stationary]
 
+        // The SwiftUI view goes *inside* a plain NSView that owns every click. Hanging the menu off
+        // the NSHostingView looked right and did nothing: SwiftUI consumes mouse events itself, so
+        // AppKit's `menu` property is never consulted and right-clicking the pet was silent.
         let host = NSHostingView(rootView: PetView(model: model, engine: engine))
         host.frame = NSRect(origin: .zero, size: size)
+        let container = PetClickView(frame: NSRect(origin: .zero, size: size))
+        container.addSubview(host)
         let menu = NSMenu()
         menu.delegate = self
-        host.menu = menu
-        panel.contentView = host
+        container.menu = menu
+        panel.contentView = container
         self.panel = panel
 
-        // Dropped in from above rather than faded in at the bottom: the first thing the pet does is
-        // demonstrate that gravity applies to it, which is most of what makes it feel physical.
-        behavior = PetBehavior(position: CGPoint(x: ground.midX, y: ground.maxY - 40))
-        behavior.startFalling()
+        switch mode {
+        case .roaming:
+            // Dropped in from above rather than faded in at the bottom: the first thing the pet
+            // does is demonstrate that gravity applies to it, which is most of what makes it feel
+            // physical.
+            behavior = PetBehavior(position: CGPoint(x: ground.midX, y: ground.maxY - 40))
+            behavior.startFalling()
+        case .performing:
+            // Parked on the floor, left of centre so it is not standing on top of the pill.
+            behavior = PetBehavior(position: CGPoint(x: ground.midX - 260, y: ground.minY))
+            behavior.action = .standing
+            performance = PetPerformance()
+        }
         place()
         panel.orderFrontRegardless()
 
@@ -100,6 +144,25 @@ final class PetController: NSObject {
         L("desktop pet: off")
     }
 
+    /// Plays the whole performance on a loop, so it can be watched without a microphone, a socket
+    /// or a permission grant. The point of a scored animation is the timing, and timing is the one
+    /// thing you cannot review by reading the code.
+    func demoLoop() {
+        var step = 0
+        let timer = Timer(timeInterval: 1.6, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                switch step % 4 {
+                case 0: self.performance.cue(.begin)
+                case 2: self.performance.cue(.deliver)
+                default: break
+                }
+                step += 1
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
     // MARK: - Clock
 
     private func tick() {
@@ -107,9 +170,17 @@ final class PetController: NSObject {
         let dt = now.timeIntervalSince(lastTick)
         lastTick = now
         guard let screen = currentScreen() else { return }
-        behavior.advance(dt: dt, in: screen.visibleFrame) { Double.random(in: 0..<1) }
-        model.facing = behavior.facing(previous: model.facing)
-        model.action = behavior.action
+        switch mode {
+        case .roaming:
+            behavior.advance(dt: dt, in: screen.visibleFrame) { Double.random(in: 0..<1) }
+            model.facing = behavior.facing(previous: model.facing)
+            model.action = behavior.action
+        case .performing:
+            performance.advance(dt: dt)
+            model.rise = performance.rise
+            model.exit = performance.exit
+            model.letter = performance.letter
+        }
         place()
     }
 
@@ -173,12 +244,69 @@ extension PetController: NSMenuDelegate {
     }
 }
 
+/// The letter the cat leaves behind — the sentence that just went into your input field.
+///
+/// Drawn rather than an SF Symbol: `envelope.fill` is a UI glyph and reads as a mail app's icon
+/// sitting on the desktop. This one is a paper object with a shadow, which is what a cat would
+/// plausibly be carrying.
+private struct Envelope: View {
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 2.5)
+                .fill(Color(red: 0.98, green: 0.96, blue: 0.90))
+            // The flap: two strokes meeting in the middle, which is all it takes to read as an
+            // envelope rather than a card.
+            GeometryReader { geo in
+                Path { p in
+                    p.move(to: CGPoint(x: 0, y: 0))
+                    p.addLine(to: CGPoint(x: geo.size.width / 2, y: geo.size.height * 0.55))
+                    p.addLine(to: CGPoint(x: geo.size.width, y: 0))
+                }
+                .stroke(Color(red: 0.78, green: 0.68, blue: 0.55), lineWidth: 1.2)
+            }
+            RoundedRectangle(cornerRadius: 2.5)
+                .strokeBorder(Color(red: 0.72, green: 0.62, blue: 0.50), lineWidth: 1)
+        }
+        .shadow(color: .black.opacity(0.28), radius: 3, y: 2)
+    }
+}
+
+/// Takes every click on the pet, whichever button it was.
+///
+/// Left-click opens the menu too, not just right-click. "点这个人物" is what a person does first,
+/// and a pet that answers only a right-click is a pet that appears to do nothing. When picking it
+/// up lands (A5) a left *drag* becomes the grab; a left click with no drag can keep opening this.
+private final class PetClickView: NSView {
+    // The hosting view would otherwise win the hit test and swallow the event on SwiftUI's behalf.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        bounds.contains(convert(point, from: superview)) ? self : nil
+    }
+
+    // Hearo is an accessory app and is almost never frontmost. Without this the first click only
+    // activates the app and the second one does the thing, which reads as "it ignored me".
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func mouseDown(with event: NSEvent) { present(event) }
+    override func rightMouseDown(with event: NSEvent) { present(event) }
+
+    private func present(_ event: NSEvent) {
+        guard let menu else { return }
+        menu.popUp(positioning: nil, at: convert(event.locationInWindow, from: nil), in: self)
+    }
+}
+
 /// The slice of behaviour SwiftUI needs. Kept tiny: the view should not be able to reach in and
 /// change where the pet is.
 @MainActor
 final class PetModel: ObservableObject {
     @Published var facing: Double = 1
     @Published var action: PetBehavior.Action = .falling
+    /// 0 = still underground, 1 = fully out.
+    @Published var rise: Double = 1
+    /// 0…1 through the walk-off.
+    @Published var exit: Double = 0
+    /// The letter's progress, nil when there is none.
+    @Published var letter: Double?
 }
 
 private struct PetView: View {
@@ -188,12 +316,28 @@ private struct PetView: View {
     @ObservedObject private var installed = SidekickStore.shared
 
     var body: some View {
-        character
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-            // Mirrored rather than a separate set of left-facing art: a kit author should not have
-            // to draw everything twice, and a Shimeji set does not contain the other side either.
-            .scaleEffect(x: model.facing, y: 1, anchor: .center)
-            .animation(.easeInOut(duration: 0.12), value: model.facing)
+        ZStack(alignment: .bottom) {
+            if let letter = model.letter {
+                Envelope()
+                    .frame(width: 30, height: 21)
+                    // Set down at the pet's feet, then left there. It stays put while the cat walks
+                    // off, which is the whole gesture: the letter is for you, not for the cat.
+                    .offset(x: 34, y: -6 - 26 * (1 - letter))
+                    .opacity(min(1, letter * 2.5))
+            }
+            character
+                // Mirrored rather than a separate set of left-facing art: a kit author should not
+                // have to draw everything twice, and a Shimeji set does not contain the other side.
+                .scaleEffect(x: model.facing, y: 1, anchor: .center)
+                .animation(.easeInOut(duration: 0.12), value: model.facing)
+                // Below the floor until it has dug its way out. The window's bottom edge sits on
+                // the floor line, so anything pushed past it is simply not drawn — which is the
+                // entire trick behind "coming up out of the ground".
+                .offset(x: model.exit * 150, y: (1 - model.rise) * 190)
+                .opacity(model.exit > 0.55 ? max(0, 1 - (model.exit - 0.55) / 0.45) : 1)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        .clipped()
     }
 
     /// The pet is idle far more than it talks, so it is driven by the voice when there is one and

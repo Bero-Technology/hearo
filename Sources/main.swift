@@ -63,7 +63,10 @@ MainActor.assumeIsolated {
     if petOnly {
         let engine = DictationEngine()
         PetController.shared.attach(engine)
-        PetController.shared.start()
+        // `--pet show` loops the dictation performance; bare `--pet` is the free-roaming one.
+        let showing = CommandLine.arguments.contains("show")
+        PetController.shared.start(mode: showing ? .performing : .roaming)
+        if showing { PetController.shared.demoLoop() }
         // Same escape hatches as the preview: a borderless click-through window at floating level
         // has no close button, and something with no way out of it must not be shipped twice.
         DispatchQueue.main.asyncAfter(deadline: .now() + 120) { NSApp.terminate(nil) }
