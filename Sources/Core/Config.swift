@@ -310,6 +310,9 @@ final class ConfigStore: ObservableObject {
             switch SecretStore.readDetailed() {
             case .value(let stored):
                 key = stored
+            case .unavailable(let status) where status == errSecUserCanceled:
+                // Re-presenting a dialog somebody just dismissed is harassment, not resilience.
+                L("keychain prompt was dismissed — not asking again this launch")
             case .unavailable:
                 // Declaring the credential "ready and empty" here is what makes the next press say
                 // 先配置 Soniox API Key about a key that is stored — and, having said it, the app
@@ -339,7 +342,12 @@ final class ConfigStore: ObservableObject {
                     // A key inherited from a previous release does need storing under this one —
                     // and it must *replace* the old item rather than update it, or the old build's
                     // access control comes along with it and prompts forever.
-                    if adopted { self.persist(key, reclaiming: true) }
+                    if adopted {
+                        self.persist(key, reclaiming: true)
+                        // Carried out of the keychain: retire the item so nothing ever prompts for
+                        // it again.
+                        DispatchQueue.global(qos: .utility).async { SecretStore.releaseKeychainItem() }
+                    }
                     // Nothing was adopted, so the keychain already answered. The plaintext copy
                     // left over from the file-backed era is now redundant, and a redundant copy of
                     // an API key sitting in Application Support is just exposure.

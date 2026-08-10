@@ -27,7 +27,7 @@ enum SecretStore {
     }
 
     /// True when this binary is signed with an actual certificate rather than ad-hoc.
-    static let usesKeychain: Bool = {
+    static let isSigned: Bool = {
         var code: SecCode?
         guard SecCodeCopySelf([], &code) == errSecSuccess, let code else { return false }
         var info: CFDictionary?
@@ -43,8 +43,35 @@ enum SecretStore {
         return !certificates.isEmpty
     }()
 
+    /// Deliberately false, and not because the keychain is the wrong place for a secret.
+    ///
+    /// A stable signing certificate fixes TCC — Accessibility and microphone grants now survive
+    /// every rebuild, which was the whole point of getting one. It does **not** fix the login
+    /// keychain's access control: that ACL trusts a snapshot of the *code*, not the certificate.
+    /// Evidence rather than theory — after nine reinstalls the item had accumulated five ACL
+    /// entries, one per build, and still prompted. Every 始终允许 adds an entry for an identity
+    /// that the next build invalidates, so the dialog can never be answered for good, and until it
+    /// is answered the key cannot be read and dictation is dead.
+    ///
+    /// A 0600 file in the user's own home directory is a smaller thing than the keychain, and it
+    /// is what this tool actually needs: single user, single machine, no sync. Revisit if this
+    /// ever ships under a Developer ID, where the ACL can be bound to something that outlives a
+    /// compile.
+    static var usesKeychain: Bool { false }
+
     static var backendDescription: String {
         usesKeychain ? "登录钥匙串" : "本地文件（0600）"
+    }
+
+    /// Remove the keychain item once its contents are safely in the file. Best effort: a leftover
+    /// item is only clutter, but a prompt for one nobody reads any more is not.
+    static func releaseKeychainItem(_ account: Account = .soniox) {
+        SecItemDelete([
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: AppInfo.bundleID,
+            kSecAttrAccount as String: account.rawValue,
+        ] as CFDictionary)
+        L("removed the keychain item — the key lives in the 0600 file now")
     }
 
     // MARK: - Access
@@ -108,12 +135,11 @@ enum SecretStore {
     /// Best effort, off the main thread, and never required for the app to work.
     static func adoptLegacy() -> String? {
         if let fromFile = readFile(), !fromFile.isEmpty { return fromFile }
-        // Only probe the keychain when this build can read it without an approval dialog.
-        // Probing from an ad-hoc build is how you get a modal nobody asked for, blocking a
-        // background thread forever. Those users paste the key once instead.
-        guard usesKeychain else { return nil }
+        // One probe, to carry a key left in the keychain by an earlier build over to the file.
+        // Only from a signed build: an ad-hoc one blocks on a modal nobody asked for, forever.
+        guard isSigned else { return nil }
         for service in [AppInfo.bundleID] + AppInfo.previousBundleIDs {
-            if let key = readKeychain(service: service), !key.isEmpty {
+            if case .value(let key) = readKeychainDetailed(service: service), !key.isEmpty {
                 L("adopted the API key from the \(service) keychain item")
                 return key
             }
