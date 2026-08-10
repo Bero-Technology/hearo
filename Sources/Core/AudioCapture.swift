@@ -50,7 +50,19 @@ final class AudioCapture {
         buildGraph()
         converter?.reset()
         capturing = true
-        if !engine.isRunning { try engine.start() }
+        guard !engine.isRunning else { return }
+        do {
+            try engine.start()
+        } catch {
+            // Self-healing without waiting for a notification. AVAudioEngineConfigurationChange is
+            // supposed to announce a device change and usually does — but the failure itself is
+            // proof that the graph no longer matches the hardware, and it is proof that arrives
+            // exactly when it matters. One rebuild, one retry; a second failure is a real one and
+            // travels up to the user.
+            L("engine start failed (\(error.localizedDescription)) — rebuilding the audio graph and retrying")
+            rebuildGraph()
+            try engine.start()
+        }
     }
 
     func stop() {
@@ -63,7 +75,14 @@ final class AudioCapture {
     private func buildGraph() {
         guard !tapInstalled else { return }
         let input = engine.inputNode
-        let format = input.inputFormat(forBus: 0)
+        // The format a tap actually delivers is the *output* format of the bus, and after the
+        // default input device changes — headphones, a dock, waking from sleep — that can disagree
+        // with `inputFormat(forBus:)`. Installing the tap with the wrong one of the two is what
+        // produces kAudioUnitErr_FormatNotSupported (-10868) out of `engine.start()`, long after
+        // the lookup that caused it, and rebuilding the graph does not help because the rebuild
+        // reads the same wrong number again. Measured here: an overnight sleep left the app dead
+        // with 麦克风启动失败 on every press, through fifteen successful tap rebuilds.
+        let format = input.outputFormat(forBus: 0)
         // No input device yet (or still waking up) — try again on the next start().
         guard format.sampleRate > 0, format.channelCount > 0 else {
             L("no usable audio input format yet")
@@ -71,7 +90,10 @@ final class AudioCapture {
         }
         converter = AVAudioConverter(from: format, to: target)
         converter?.sampleRateConverterQuality = AVAudioQuality.high.rawValue
-        input.installTap(onBus: 0, bufferSize: 2048, format: format) { [weak self] buffer, _ in
+        // nil rather than `format`: it means "whatever this bus actually produces", which cannot be
+        // a stale reading. The converter above is still built from the value we just read, and
+        // `handle` verifies each buffer against it rather than assuming they agree.
+        input.installTap(onBus: 0, bufferSize: 2048, format: nil) { [weak self] buffer, _ in
             self?.handle(buffer)
         }
         tapInstalled = true
@@ -83,19 +105,32 @@ final class AudioCapture {
     private func reconfigure() {
         L("audio configuration changed, rebuilding tap")
         let wasCapturing = capturing
+        rebuildGraph()
+        if wasCapturing { try? engine.start() }
+    }
+
+    /// Tear the tap down and build it again against whatever the hardware is now.
+    private func rebuildGraph() {
         engine.stop()
         if tapInstalled { engine.inputNode.removeTap(onBus: 0) }
         tapInstalled = false
         converter = nil
         buildGraph()
         engine.prepare()
-        if wasCapturing { try? engine.start() }
     }
 
     // MARK: - Conversion
 
     private func handle(_ buffer: AVAudioPCMBuffer) {
         guard capturing, let converter else { return }
+        // The buffer is the only authority on what the hardware is producing. Feeding one to a
+        // converter built for a different format does not fail loudly — it produces garbage, or
+        // silence, which reads as "it heard nothing" rather than as a format problem.
+        guard converter.inputFormat == buffer.format else {
+            L("input format changed under the tap — rebuilding")
+            DispatchQueue.main.async { [weak self] in self?.reconfigure() }
+            return
+        }
 
         let ratio = target.sampleRate / buffer.format.sampleRate
         let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 128
