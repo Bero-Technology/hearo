@@ -118,8 +118,11 @@ final class PetController: NSObject {
             behavior = PetBehavior(position: CGPoint(x: ground.midX, y: ground.maxY - 40))
             behavior.startFalling()
         case .performing:
-            // Parked on the floor, left of centre so it is not standing on top of the pill.
-            behavior = PetBehavior(position: CGPoint(x: ground.midX - 260, y: ground.minY))
+            // Behind the pill, not on the floor. The pill is the table edge and the cat climbs up
+            // from under it — which is also why the pet window sits at `.floating` while the pill is
+            // at `.screenSaver`: the capsule has to pass in front, or the cat is climbing up in
+            // front of a bar instead of out from behind one.
+            behavior = PetBehavior(position: Self.perch(on: screen))
             behavior.action = .standing
             performance = PetPerformance()
         }
@@ -185,6 +188,23 @@ final class PetController: NSObject {
         place()
     }
 
+    /// Where the pet climbs out from: just behind the pill, a little to its left.
+    ///
+    /// Derived from the same two constants the pill positions itself with rather than a number of
+    /// its own. Two places computing "where the HUD is" is two places to update, and the day they
+    /// disagree the cat climbs out of thin air next to the bar.
+    private static func perch(on screen: NSScreen) -> CGPoint {
+        CGPoint(
+            // Off to the left of the capsule's centre: climbing out dead behind it would put the
+            // character's head under the waveform, hiding both.
+            x: screen.frame.midX - 210,
+            // A third of the way up the capsule, not on top of it. The pet window sits below the
+            // pill's level, so anything at or under this line is covered by the capsule — which is
+            // what makes it read as coming out from *behind* the bar rather than standing on it.
+            y: PillController.capsuleBaseline(on: screen) + Design.pillHeight * 0.35
+        )
+    }
+
     /// The screen the pet is currently standing on, so it keeps its footing when displays change.
     private func currentScreen() -> NSScreen? {
         NSScreen.screens.first { $0.frame.contains(behavior.position) } ?? NSScreen.main
@@ -215,14 +235,13 @@ extension PetController: NSMenuDelegate {
             menu.addItem(item)
         }
         menu.addItem(.separator())
+        add(menu, "挑一个角色…", #selector(openPicker))
         add(menu, "设置…", #selector(openSettings))
         add(menu, "关闭桌宠", #selector(turnOff))
     }
 
     private func characters() -> [(String, String)] {
-        [("猫（内置）", Builtin.cat), ("女孩（内置）", Builtin.girl)]
-            + Live2DView.installedModels().map { ("\($0)（Live2D）", Builtin.live2dPrefix + $0) }
-            + SidekickStore.shared.kits.map { ($0.manifest.name, $0.id) }
+        CharacterCatalog.all().map { ("\($0.name)（\($0.kind)）", $0.id) }
     }
 
     private func add(_ menu: NSMenu, _ title: String, _ action: Selector) {
@@ -235,6 +254,10 @@ extension PetController: NSMenuDelegate {
         guard let id = sender.representedObject as? String else { return }
         ConfigStore.shared.config.sidekick = id
         L("pet character: \(id.isEmpty ? "内置猫" : id)")
+    }
+
+    @objc private func openPicker() {
+        CharacterPicker.shared.show()
     }
 
     @objc private func openSettings() {
@@ -336,7 +359,10 @@ private struct PetView: View {
                 // Below the floor until it has dug its way out. The window's bottom edge sits on
                 // the floor line, so anything pushed past it is simply not drawn — which is the
                 // entire trick behind "coming up out of the ground".
-                .offset(x: model.exit * 150, y: (1 - model.rise) * 190)
+                // A whole body's worth of travel: at rise 0 the character is entirely below the
+                // window's bottom edge, which is parked on the pill's baseline, so nothing of it
+                // shows until it starts climbing.
+                .offset(x: model.exit * 150, y: (1 - model.rise) * 232)
                 .opacity(1 - model.exit)
                 // The pill's own arrival spring. Sharing the constant rather than copying its
                 // numbers is the point: when the HUD's timing is retuned the pet follows, and the
@@ -354,20 +380,8 @@ private struct PetView: View {
         engine.isActive ? engine.levels : []
     }
 
-    @ViewBuilder private var character: some View {
-        let height: CGFloat = 216
-        if let model = Builtin.live2dModel(of: store.config.sidekick), Live2DView.isAvailable {
-            // The one number that crosses into JavaScript. Everything else the model does — breath,
-            // sway, blink — is computed on the far side, where it can be interpolated per frame
-            // instead of once per SwiftUI update.
-            Live2DView(model: model, level: levels.last ?? 0)
-        } else if let kit = installed.kits.first(where: { $0.id == store.config.sidekick }) {
-            // Uncropped: on the desk there is room for the whole character.
-            SidekickView(kit: kit, levels: levels, height: height, width: 168, cropped: false)
-        } else if store.config.sidekick == Builtin.girl {
-            DrawnSidekick(levels: levels, height: height)
-        } else {
-            DrawnCat(levels: levels, height: height)
-        }
+    private var character: some View {
+        CharacterView(id: store.config.sidekick, levels: levels,
+                      height: 216, width: 168, cropped: false)
     }
 }

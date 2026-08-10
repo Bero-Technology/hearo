@@ -37,6 +37,16 @@ final class PillController {
     private static let followsYouEverywhere: NSWindow.CollectionBehavior =
         [.canJoinAllSpaces, .ignoresCycle, .stationary]
 
+    /// Where the capsule's bottom edge sits on screen.
+    ///
+    /// Exposed because the desktop pet climbs out from behind this line, and the alternative is a
+    /// second copy of the arithmetic in another file. The first version did exactly that and put the
+    /// cat's feet on the capsule's *top* edge — so it grew upwards standing on the bar instead of
+    /// climbing out from under it, which is a different animation entirely.
+    static func capsuleBaseline(on screen: NSScreen) -> CGFloat {
+        screen.visibleFrame.minY + Design.panelBottomMargin - Design.panelInset
+    }
+
     private init() {}
 
     func attach(_ engine: DictationEngine) {
@@ -120,7 +130,7 @@ final class PillController {
         // visibleFrame, so a bottom Dock pushes the pill up instead of hiding under it.
         let origin = NSPoint(
             x: screen.frame.midX - panelSize.width / 2,
-            y: screen.visibleFrame.minY + Design.panelBottomMargin - Design.panelInset
+            y: Self.capsuleBaseline(on: screen)
         )
         panel.setFrame(NSRect(origin: origin, size: panelSize), display: false)
     }
@@ -155,14 +165,8 @@ private struct PillContainer: View {
     /// The chosen kit, or the built-in character. Falling back rather than showing nothing matters:
     /// switching to 角色 has to produce a character on the spot, otherwise the mode reads as broken
     /// until you have gone and found something to install — which is backwards.
-    @ViewBuilder private var character: some View {
-        let height = Design.pillHeight * 2.2
-        if let kit = installed.kits.first(where: { $0.id == store.config.sidekick }) {
-            SidekickView(kit: kit, levels: engine.levels, height: height)
-        } else if store.config.sidekick == Builtin.girl {
-            DrawnSidekick(levels: engine.levels, height: height)
-        } else {
-            DrawnCat(levels: engine.levels, height: height)
-        }
+    private var character: some View {
+        CharacterView(id: store.config.sidekick, levels: engine.levels,
+                      height: Design.pillHeight * 2.2)
     }
 }

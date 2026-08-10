@@ -25,6 +25,9 @@ let previewKit: String? = CommandLine.arguments.firstIndex(of: "--preview")
 /// the thing under test, and testing it through a full dictation session would test everything else
 /// as well.
 let petOnly = CommandLine.arguments.contains("--pet")
+/// `--pick` opens the character picker on its own — the window is otherwise only reachable through
+/// a menu, which makes it the one piece of UI that cannot be looked at while building it.
+let picking = CommandLine.arguments.contains("--pick")
 
 /// A synthetic speech envelope for the Live2D spike: syllables inside an arc, then silence.
 @MainActor
@@ -67,7 +70,7 @@ MainActor.assumeIsolated {
     // command line modes do neither — they render a window or write a folder and exit — so they are
     // allowed alongside the running app. Listing them one by one is how --import ended up blocked
     // by a guard written for a problem it does not have.
-    let oneShot = previewing || petOnly || live2dPath != nil || importPath != nil
+    let oneShot = previewing || petOnly || picking || live2dPath != nil || importPath != nil
     let others = oneShot ? [] : NSRunningApplication.runningApplications(withBundleIdentifier: AppInfo.bundleID)
         .filter { $0 != NSRunningApplication.current }
     if let existing = others.first {
@@ -120,6 +123,12 @@ MainActor.assumeIsolated {
             if event.keyCode == 53 { MainActor.assumeIsolated { NSApp.terminate(nil) } }
         }
         L("live2d spike: 90s, Esc to quit")
+        app.run()
+        exit(0)
+    }
+    if picking {
+        app.setActivationPolicy(.regular)
+        CharacterPicker.shared.show()
         app.run()
         exit(0)
     }

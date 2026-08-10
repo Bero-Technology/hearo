@@ -6,6 +6,13 @@ import SwiftUI
 struct SettingsView: View {
     @ObservedObject private var store = ConfigStore.shared
     @ObservedObject private var installed = SidekickStore.shared
+
+    /// A name rather than an id: `live2d:Hiyori` is what the file says, not what a person calls it.
+    private var currentCharacterName: String {
+        let id = store.config.sidekick
+        guard let entry = CharacterCatalog.all().first(where: { $0.id == id }) else { return "猫" }
+        return "\(entry.name)（\(entry.kind)）"
+    }
     @State private var keyCheck: WelcomeView.KeyCheck = .idle
     @State private var trusted = TextInjector.isTrusted
     @State private var micGranted = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
@@ -260,23 +267,13 @@ struct SettingsView: View {
                     // the desktop pet as well now, and the pet has nothing to do with what the pill
                     // looks like — leaving the picker inside 角色模式 meant anyone using the waveform
                     // could never change a character they can see on their screen.
-                    Picker("", selection: Binding(
-                        get: { store.config.sidekick },
-                        set: { store.config.sidekick = $0 }
-                    )) {
-                        Text("猫（内置）").tag(Builtin.cat)
-                        Text("女孩（内置）").tag(Builtin.girl)
-                        ForEach(Live2DView.installedModels(), id: \.self) { name in
-                            Text("\(name)（Live2D）").tag(Builtin.live2dPrefix + name)
-                        }
-                        ForEach(installed.kits, id: \.id) { kit in
-                            Text(kit.manifest.name).tag(kit.id)
-                        }
+                    HStack(spacing: 10) {
+                        Text(currentCharacterName)
+                            .font(.system(size: 13, weight: .medium))
+                        Button("挑一个…") { CharacterPicker.shared.show() }
                     }
-                    .labelsHidden()
-                    .frame(maxWidth: 280)
                     caption(Live2DView.isAvailable
-                        ? "浮窗的角色模式和桌宠共用这个选择。装了别人做的角色包也会出现在这里。"
+                        ? "浮窗的角色模式和桌宠共用这个选择。挑选窗口里能看到它动起来的样子。"
                         : "跑一次 ./Tools/fetch-live2d.sh 可以装上 Live2D 角色。")
                 }
 
