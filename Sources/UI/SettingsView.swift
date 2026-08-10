@@ -241,26 +241,34 @@ struct SettingsView: View {
                     .labelsHidden()
                     .frame(maxWidth: 200)
 
-                    if store.config.pillStyle == .avatar {
-                        Picker("", selection: Binding(
-                            get: { store.config.sidekick },
-                            set: { store.config.sidekick = $0 }
-                        )) {
-                            Text("猫（内置）").tag(Builtin.cat)
-                            Text("女孩（内置）").tag(Builtin.girl)
-                            ForEach(Live2DView.installedModels(), id: \.self) { name in
-                                Text("\(name)（Live2D）").tag(Builtin.live2dPrefix + name)
-                            }
-                            ForEach(installed.kits, id: \.id) { kit in
-                                Text(kit.manifest.name).tag(kit.id)
-                            }
+                    caption(store.config.pillStyle == .avatar
+                        ? "角色代替波形，跟着你的声音动。"
+                        : "默认只有波形，不用装任何东西。")
+                }
+
+                section("角色") {
+                    // Its own section rather than nested under the pill style. The character drives
+                    // the desktop pet as well now, and the pet has nothing to do with what the pill
+                    // looks like — leaving the picker inside 角色模式 meant anyone using the waveform
+                    // could never change a character they can see on their screen.
+                    Picker("", selection: Binding(
+                        get: { store.config.sidekick },
+                        set: { store.config.sidekick = $0 }
+                    )) {
+                        Text("猫（内置）").tag(Builtin.cat)
+                        Text("女孩（内置）").tag(Builtin.girl)
+                        ForEach(Live2DView.installedModels(), id: \.self) { name in
+                            Text("\(name)（Live2D）").tag(Builtin.live2dPrefix + name)
                         }
-                        .labelsHidden()
-                        .frame(maxWidth: 260)
-                        caption("角色代替波形，跟着你的声音动。装了别人做的角色包之后会出现在这个列表里。")
-                    } else {
-                        caption("默认只有波形，不用装任何东西。")
+                        ForEach(installed.kits, id: \.id) { kit in
+                            Text(kit.manifest.name).tag(kit.id)
+                        }
                     }
+                    .labelsHidden()
+                    .frame(maxWidth: 280)
+                    caption(Live2DView.isAvailable
+                        ? "浮窗的角色模式和桌宠共用这个选择。装了别人做的角色包也会出现在这里。"
+                        : "跑一次 ./Tools/fetch-live2d.sh 可以装上 Live2D 角色。")
                 }
 
                 section("行为") {
