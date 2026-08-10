@@ -81,6 +81,10 @@ struct Live2DView: NSViewRepresentable {
     let model: String
     /// 0…1, newest sample. Drives the mouth.
     var level: CGFloat
+    /// Where the character actually lands inside the view, in unit coordinates. The window is a
+    /// rectangle and a character is not; without this the pet swallows clicks in its own empty
+    /// corners.
+    var onFigureBox: ((CGRect) -> Void)?
 
     /// Where the downloaded runtime and characters live. Written by Tools/fetch-live2d.sh.
     static var assets: URL {
@@ -112,7 +116,11 @@ struct Live2DView: NSViewRepresentable {
     /// The scheme the page is served under. Anything but file://, which is the point.
     static let scheme = "hearolive2d"
 
-    func makeCoordinator() -> Bridge { Bridge() }
+    func makeCoordinator() -> Bridge {
+        let bridge = Bridge()
+        bridge.onFigureBox = onFigureBox
+        return bridge
+    }
 
     /// Carries the page's console straight into the app's log.
     ///
@@ -120,7 +128,15 @@ struct Live2DView: NSViewRepresentable {
     /// page that failed early draws nothing. Screenshotting a blank rectangle and guessing is how
     /// the last hour went; a message handler turns it back into a log line.
     final class Bridge: NSObject, WKScriptMessageHandler {
+        var onFigureBox: ((CGRect) -> Void)?
+
         func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
+            if message.name == "figure", let box = message.body as? [String: Double] {
+                guard let x = box["x"], let y = box["y"], let w = box["w"], let h = box["h"],
+                      w > 0, h > 0 else { return }
+                onFigureBox?(CGRect(x: x, y: y, width: w, height: h))
+                return
+            }
             L("live2d: \(message.body)")
         }
     }
@@ -129,6 +145,7 @@ struct Live2DView: NSViewRepresentable {
         let config = WKWebViewConfiguration()
         config.suppressesIncrementalRendering = false
         config.userContentController.add(context.coordinator, name: "log")
+        config.userContentController.add(context.coordinator, name: "figure")
         // Served under a custom scheme rather than file://.
         //
         // A file:// page cannot XHR its siblings — WebKit blocks it and reports HTTP status 0,

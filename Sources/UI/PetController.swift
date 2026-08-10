@@ -25,6 +25,11 @@ final class PetController: NSObject {
     enum Mode { case roaming, performing }
     private var mode: Mode = .performing
     private var phaseSubscription: AnyCancellable?
+    /// Where the character is drawn inside the window, in unit coordinates with y from the top.
+    /// Nil until something measures itself; the default below is a guess that errs narrow.
+    private var figureBox = CGRect(x: 0.15, y: 0.08, width: 0.70, height: 0.92)
+    private var hoverMonitor: Any?
+    private var dragOrigin: CGPoint?
     /// Published so SwiftUI redraws when the pet turns around.
     private let model = PetModel()
     private weak var engine: DictationEngine?
@@ -88,11 +93,11 @@ final class PetController: NSObject {
         panel.backgroundColor = .clear
         panel.isOpaque = false
         panel.hasShadow = false
-        // The pet is a thing you touch: right-click switches character, and picking it up (A5)
-        // needs this too. The cost is honest and worth naming — the window's rectangle now swallows
-        // clicks meant for whatever is behind it. Shimeji solves this with per-pixel hit testing;
-        // until we do, the box is kept as tight around the character as the art allows.
-        panel.ignoresMouseEvents = false
+        // Starts click-through and is switched on only while the pointer is actually over the
+        // character — see `watchPointer`. Leaving it permanently false makes the window's whole
+        // rectangle swallow clicks meant for what is behind it, which on a desktop is a dead zone
+        // you cannot see and cannot explain.
+        panel.ignoresMouseEvents = true
         panel.hidesOnDeactivate = false
         panel.animationBehavior = .none
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .stationary]
@@ -107,6 +112,13 @@ final class PetController: NSObject {
         let menu = NSMenu()
         menu.delegate = self
         container.menu = menu
+        container.onMenu = { [weak container] point in
+            guard let container else { return }
+            menu.popUp(positioning: nil, at: point, in: container)
+        }
+        container.onDragBegin = { [weak self] in self?.beginDrag() }
+        container.onDragMove = { [weak self] point in self?.drag(to: point) }
+        container.onDragEnd = { [weak self] moved in self?.endDrag(moved: moved) }
         panel.contentView = container
         self.panel = panel
 
@@ -137,12 +149,15 @@ final class PetController: NSObject {
         // click something is a screenshot, not a pet.
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
+        watchPointer()
         L("desktop pet: on")
     }
 
     func stop() {
         timer?.invalidate()
         timer = nil
+        if let hoverMonitor { NSEvent.removeMonitor(hoverMonitor) }
+        hoverMonitor = nil
         panel?.orderOut(nil)
         panel = nil
         L("desktop pet: off")
@@ -165,6 +180,71 @@ final class PetController: NSObject {
             }
         }
         RunLoop.main.add(timer, forMode: .common)
+    }
+
+    // MARK: - Touching it
+
+    /// Make the window reachable only where the character is drawn.
+    ///
+    /// `hitTest` returning nil is not enough: the click then belongs to nobody — our views ignore it
+    /// and it still does not reach the app behind. Only `ignoresMouseEvents` actually passes an
+    /// event through, and it is a property of the whole window, so it has to be flipped as the
+    /// pointer moves. A global monitor sees the movement without consuming it.
+    private func watchPointer() {
+        hoverMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) {
+            [weak self] _ in
+            MainActor.assumeIsolated { self?.updateReachability() }
+        }
+    }
+
+    private func updateReachability() {
+        guard let panel, dragOrigin == nil else { return }
+        panel.ignoresMouseEvents = !characterRect(in: panel).contains(NSEvent.mouseLocation)
+    }
+
+    /// The character's rectangle in screen coordinates.
+    private func characterRect(in panel: NSPanel) -> CGRect {
+        let f = panel.frame
+        return CGRect(
+            x: f.minX + figureBox.minX * f.width,
+            // The page reports y from the top; screen coordinates run the other way.
+            y: f.minY + (1 - figureBox.maxY) * f.height,
+            width: figureBox.width * f.width,
+            height: figureBox.height * f.height
+        )
+    }
+
+    fileprivate func report(figureBox box: CGRect) {
+        // Logged when it moves by more than a hair. The whole click-through depends on this value,
+        // and a silhouette that never arrives fails silently: the pet keeps its default box and
+        // leaves a dead zone on the desktop that nobody can see and nobody can explain.
+        if abs(box.minX - figureBox.minX) > 0.01 || abs(box.width - figureBox.width) > 0.01 {
+            L(String(format: "pet silhouette: x=%.2f y=%.2f w=%.2f h=%.2f",
+                     box.minX, box.minY, box.width, box.height))
+        }
+        figureBox = box
+    }
+
+    fileprivate func beginDrag() {
+        dragOrigin = behavior.position
+        behavior.isHeld = true
+    }
+
+    fileprivate func drag(to screenPoint: CGPoint) {
+        guard dragOrigin != nil else { return }
+        behavior.position = CGPoint(x: screenPoint.x, y: screenPoint.y - size.height * 0.25)
+        place()
+    }
+
+    fileprivate func endDrag(moved: Bool) {
+        dragOrigin = nil
+        behavior.isHeld = false
+        // Dropped in mid-air it falls; dropped while performing it simply stays where you put it,
+        // because the performance has no floor to fall to and a character that snaps back to its
+        // perch the moment you let go is a character you cannot move.
+        if mode == .roaming { behavior.startFalling() }
+        updateReachability()
+        if moved { L("pet moved to \(Int(behavior.position.x)),\(Int(behavior.position.y))") }
     }
 
     // MARK: - Clock
@@ -302,7 +382,16 @@ private struct Envelope: View {
 /// and a pet that answers only a right-click is a pet that appears to do nothing. When picking it
 /// up lands (A5) a left *drag* becomes the grab; a left click with no drag can keep opening this.
 private final class PetClickView: NSView {
+    var onMenu: ((NSPoint) -> Void)?
+    var onDragBegin: (() -> Void)?
+    var onDragMove: ((CGPoint) -> Void)?
+    var onDragEnd: ((Bool) -> Void)?
+
+    private var pressed = false
+    private var moved = false
+
     // The hosting view would otherwise win the hit test and swallow the event on SwiftUI's behalf.
+    // Whether the window gets the event at all is decided before this, by `ignoresMouseEvents`.
     override func hitTest(_ point: NSPoint) -> NSView? {
         bounds.contains(convert(point, from: superview)) ? self : nil
     }
@@ -311,12 +400,31 @@ private final class PetClickView: NSView {
     // activates the app and the second one does the thing, which reads as "it ignored me".
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    override func mouseDown(with event: NSEvent) { present(event) }
+    override func mouseDown(with event: NSEvent) {
+        pressed = true
+        moved = false
+        onDragBegin?()
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard pressed else { return }
+        // A couple of pixels of slop, so a click with a shaky hand is still a click. Without it the
+        // menu becomes unreachable for anyone who does not hold perfectly still.
+        if !moved, abs(event.deltaX) + abs(event.deltaY) < 2 { return }
+        moved = true
+        onDragMove?(NSEvent.mouseLocation)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        pressed = false
+        onDragEnd?(moved)
+        if !moved { present(event) }
+    }
+
     override func rightMouseDown(with event: NSEvent) { present(event) }
 
     private func present(_ event: NSEvent) {
-        guard let menu else { return }
-        menu.popUp(positioning: nil, at: convert(event.locationInWindow, from: nil), in: self)
+        onMenu?(convert(event.locationInWindow, from: nil))
     }
 }
 
@@ -382,6 +490,7 @@ private struct PetView: View {
 
     private var character: some View {
         CharacterView(id: store.config.sidekick, levels: levels,
-                      height: 216, width: 168, cropped: false)
+                      height: 216, width: 168, cropped: false,
+                      onFigureBox: { PetController.shared.report(figureBox: $0) })
     }
 }

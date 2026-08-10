@@ -64,7 +64,8 @@ window.addEventListener('unhandledrejection', (ev) => fail(ev.reason));
     model.anchor.set(0.5, 1.0);
 
     // Local, i.e. divided out by the scale they were measured at, so a resize can reapply them.
-    let offsetX = 0, offsetY = 0, figureHeight = model.internalModel.height;
+    let offsetX = 0, offsetY = 0;
+    let figureHeight = model.internalModel.height, figureWidth = model.internalModel.width;
 
     // Measured off the visible canvas rather than by extracting the model into its own texture.
     //
@@ -110,6 +111,10 @@ window.addEventListener('unhandledrejection', (ev) => fail(ev.reason));
       offsetX = (cx - model.x) / s0;
       offsetY = (feet - model.y) / s0;
       figureHeight = height / s0;
+      figureWidth = ((maxX + 1 - minX) / dpr) / s0;
+      // Hand the silhouette up to the app. The window is a rectangle; the character is not, and
+      // without this the pet swallows every click in the empty corners of its own box.
+      window.__figureBox = null;
       console.log('figure h=' + height.toFixed(0) + ' offset=' + offsetX.toFixed(0) + ',' + offsetY.toFixed(0)
         + ' local height=' + figureHeight.toFixed(0)
         + ' of canvas ' + model.internalModel.width.toFixed(0) + 'x' + model.internalModel.height.toFixed(0));
@@ -117,6 +122,23 @@ window.addEventListener('unhandledrejection', (ev) => fail(ev.reason));
     };
 
     const measured = measure();
+
+    /// Report where the figure lands, as fractions of the view, after every fit.
+    const publishBox = () => {
+      if (!measured) return;
+      const s = model.scale.x;
+      const left = (model.x + (offsetX - figureWidth / 2) * s) / app.renderer.width;
+      const right = (model.x + (offsetX + figureWidth / 2) * s) / app.renderer.width;
+      const bottom = (model.y + offsetY * s) / app.renderer.height;
+      const top = bottom - (figureHeight * s) / app.renderer.height;
+      try {
+        webkit.messageHandlers.figure.postMessage({
+          x: Math.max(0, left), y: Math.max(0, top),
+          w: Math.min(1, right) - Math.max(0, left),
+          h: Math.min(1, bottom) - Math.max(0, top),
+        });
+      } catch (e) {}
+    };
 
     const fit = () => {
       // A little headroom, so hair that swings past the silhouette does not clip at the top.
@@ -129,6 +151,7 @@ window.addEventListener('unhandledrejection', (ev) => fail(ev.reason));
         app.renderer.width / 2 - (measured ? offsetX * s : 0),
         app.renderer.height - (measured ? offsetY * s : 0)
       );
+      publishBox();
     };
     fit();
     // Re-fit whenever the renderer's own size changes, not on window.resize. A WebView embedded in

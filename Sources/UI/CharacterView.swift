@@ -18,6 +18,9 @@ struct CharacterView: View {
     /// Whether to apply a kit's crop. False shows the whole figure — right when there is room,
     /// wrong in a 30pt pill.
     var cropped: Bool = true
+    /// Only Live2D can say where its character actually lands — the others fill their frame, so the
+    /// caller's own default is already right for them.
+    var onFigureBox: ((CGRect) -> Void)?
 
     @ObservedObject private var installed = SidekickStore.shared
 
@@ -25,7 +28,7 @@ struct CharacterView: View {
         if let model = Builtin.live2dModel(of: id), Live2DView.isAvailable {
             // One number crosses into JavaScript; breath, blink and sway are computed on the far
             // side where they can interpolate per frame rather than per SwiftUI update.
-            Live2DView(model: model, level: levels.last ?? 0)
+            Live2DView(model: model, level: levels.last ?? 0, onFigureBox: onFigureBox)
         } else if let kit = installed.kits.first(where: { $0.id == id }) {
             SidekickView(kit: kit, levels: levels, height: height, width: width, cropped: cropped)
         } else if id == Builtin.girl {
