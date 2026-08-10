@@ -73,24 +73,30 @@ struct PetPerformance: Equatable {
     /// Progress through the current beat, 0…1.
     private(set) var t: Double = 0
 
-    // Durations. Short enough that the whole play fits inside the moment after you stop talking,
-    // because that moment is the only one the user is actually waiting through.
-    static let emergeTime = 0.45
+    // Durations. These sequence the beats; they do not shape the motion — that is SwiftUI's spring,
+    // the same one the pill grows with. Set to roughly how long that spring takes to settle, so the
+    // cat is finished arriving at the moment the beat says it has arrived.
+    static let emergeTime = 0.50
     static let deliverTime = 0.55
     static let leaveTime = 1.10
 
-    /// 0 = fully buried, 1 = fully out of the ground.
+    /// Target, not a curve: 0 = buried, 1 = out of the ground.
+    ///
+    /// The interpolation deliberately does not happen here. The pill arrives on
+    /// `Animation.spring(response: 0.34, dampingFraction: 0.80)` and the cat used to arrive on a
+    /// hand-rolled cubic ease — two different curves cannot echo each other no matter how the
+    /// durations are tuned. Emitting a target and letting the view animate it with the *same*
+    /// spring is what makes them one gesture instead of two things that happen at once.
     var rise: Double {
         switch beat {
         case .hidden: return restsInView ? 1 : 0
-        case .emerging: return easeOut(t)
-        case .attending, .delivering, .leaving: return 1
+        case .emerging, .attending, .delivering, .leaving: return 1
         }
     }
 
-    /// How far along its exit the pet is, 0…1. Drives both the sideways walk and the fade.
+    /// Target for the exit: 0 = present, 1 = gone. Same reasoning as `rise`.
     var exit: Double {
-        beat == .leaving ? t : 0
+        beat == .leaving ? 1 : 0
     }
 
     /// The letter's own progress, 0…1, or nil when there is no letter in this performance.
@@ -134,7 +140,8 @@ struct PetPerformance: Equatable {
             t += dt
         case .delivering:
             t += dt / Self.deliverTime
-            letter = min(1, easeOut(t))
+            // The letter is a target too — it is set down on the same spring everything else moves on.
+            letter = 1
             if t >= 1 { beat = .leaving; t = 0 }
         case .leaving:
             t += dt / Self.leaveTime
@@ -142,10 +149,4 @@ struct PetPerformance: Equatable {
         }
     }
 
-    /// Decelerating: things coming out of the ground and things being set down both slow as they
-    /// arrive. Linear motion is what makes an animation read as a slide rather than a movement.
-    private func easeOut(_ x: Double) -> Double {
-        let c = min(1, max(0, x))
-        return 1 - pow(1 - c, 3)
-    }
 }

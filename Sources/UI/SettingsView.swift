@@ -247,6 +247,15 @@ struct SettingsView: View {
                 }
 
                 section("角色") {
+                    Toggle("听写时召唤桌面角色", isOn: Binding(
+                        get: { store.config.showPet },
+                        set: {
+                            store.config.showPet = $0
+                            if !$0 { PetController.shared.stop() }
+                        }
+                    ))
+                    caption("按下热键时它从屏幕底下钻出来，说完把一封信留在原地——那封信就是刚插进你输入框的那段字。用的是和浮窗同一条动画曲线。")
+
                     // Its own section rather than nested under the pill style. The character drives
                     // the desktop pet as well now, and the pet has nothing to do with what the pill
                     // looks like — leaving the picker inside 角色模式 meant anyone using the waveform

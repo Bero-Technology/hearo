@@ -52,6 +52,7 @@ final class PetController: NSObject {
         guard mode == .performing else { return }
         switch phase {
         case .connecting, .listening:
+            guard ConfigStore.shared.config.showPet else { return }
             if !isRunning { start() }
             performance.cue(.begin)
         case .done:
@@ -324,7 +325,8 @@ private struct PetView: View {
                     // Set down at the pet's feet, then left there. It stays put while the cat walks
                     // off, which is the whole gesture: the letter is for you, not for the cat.
                     .offset(x: 34, y: -6 - 26 * (1 - letter))
-                    .opacity(min(1, letter * 2.5))
+                    .opacity(letter)
+                    .animation(Design.grow, value: letter)
             }
             character
                 // Mirrored rather than a separate set of left-facing art: a kit author should not
@@ -335,7 +337,12 @@ private struct PetView: View {
                 // the floor line, so anything pushed past it is simply not drawn — which is the
                 // entire trick behind "coming up out of the ground".
                 .offset(x: model.exit * 150, y: (1 - model.rise) * 190)
-                .opacity(model.exit > 0.55 ? max(0, 1 - (model.exit - 0.55) / 0.45) : 1)
+                .opacity(1 - model.exit)
+                // The pill's own arrival spring. Sharing the constant rather than copying its
+                // numbers is the point: when the HUD's timing is retuned the pet follows, and the
+                // two never drift into looking like separate pieces of software.
+                .animation(Design.grow, value: model.rise)
+                .animation(Design.grow, value: model.exit)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         .clipped()

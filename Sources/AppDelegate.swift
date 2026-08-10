@@ -29,6 +29,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         engine.prepare()
         PillController.shared.attach(engine)
+        // Attached unconditionally; whether it ever appears is the controller's own decision, taken
+        // from the setting at the moment a dictation starts. Attaching only when the setting is on
+        // would mean toggling it needed a relaunch.
+        PetController.shared.attach(engine)
         buildMainMenu()
         buildStatusItem()
 

@@ -240,6 +240,11 @@ struct AppConfig: Codable, Equatable {
     var pillStyle = PillStyle.wave
     /// Hold fn on its own to talk; fn+Space stays hands-free.
     var fnHoldToTalk = true
+    /// Summon the desktop character when you dictate.
+    ///
+    /// Off by default. A character that appears on someone's desktop without being asked for is a
+    /// surprise, and the first reaction to a surprise on your screen is to work out how to remove it.
+    var showPet = false
     /// Which character sits on the pill while you talk. Empty means the built-in one.
     var sidekick = ""
 
@@ -275,6 +280,7 @@ struct AppConfig: Codable, Equatable {
         pillDetail = try c.decodeIfPresent(PillDetail.self, forKey: .pillDetail) ?? d.pillDetail
         pillStyle = try c.decodeIfPresent(PillStyle.self, forKey: .pillStyle) ?? d.pillStyle
         fnHoldToTalk = try c.decodeIfPresent(Bool.self, forKey: .fnHoldToTalk) ?? d.fnHoldToTalk
+        showPet = try c.decodeIfPresent(Bool.self, forKey: .showPet) ?? d.showPet
         sidekick = try c.decodeIfPresent(String.self, forKey: .sidekick) ?? d.sidekick
         polish = try c.decodeIfPresent(Bool.self, forKey: .polish) ?? d.polish
         polishModel = try c.decodeIfPresent(String.self, forKey: .polishModel) ?? d.polishModel
