@@ -89,11 +89,23 @@ final class PillController {
         panel.collectionBehavior = Self.followsYouEverywhere
         panel.level = .screenSaver
         panel.orderFrontRegardless()
+        // Asked again once the window server has had time to composite. If the first reading says
+        // hidden and this one says visible, the first was simply early; if both say hidden, the
+        // pill really is not on screen and that is a different bug.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak panel] in
+            guard let panel, panel.isVisible else { return }
+            L("pill recheck: occlusion=\(panel.occlusionState.contains(.visible) ? "visible" : "hidden")")
+        }
         // The HUD failing to appear looked identical to the hotkey failing to fire, and neither
         // said anything. These are the four facts that separate "never asked to show" from
         // "asked, and the window server said no": whether we ran at all, where we put it, whether
         // AppKit thinks it is up, and whether anything can actually see it.
-        L("pill show: frame=\(panel.frame) visible=\(panel.isVisible) occlusion=\(panel.occlusionState.contains(.visible) ? "visible" : "hidden") level=\(panel.level.rawValue)")
+        // occlusionState lags: it reads "hidden" for a beat after ordering front even when the
+        // window is perfectly visible, so on its own it cannot tell "covered up" from "asked a
+        // moment too early". The front app is what is missing — twice now the answer has hinged on
+        // which application was on screen, and twice the log could not say.
+        let front = NSWorkspace.shared.frontmostApplication?.localizedName ?? "?"
+        L("pill show: frame=\(panel.frame) visible=\(panel.isVisible) occlusion=\(panel.occlusionState.contains(.visible) ? "visible" : "hidden") level=\(panel.level.rawValue) front=\(front)")
     }
 
     /// Keep the window around briefly so SwiftUI can play the removal transition.
