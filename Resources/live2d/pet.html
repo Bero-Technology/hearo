@@ -1,0 +1,179 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Hearo Live2D</title>
+<style>
+  /* Transparent all the way down: the pet window has no background of its own, and any colour
+     set here would become an opaque rectangle sitting on the user's desktop. */
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; }
+  #err { position: fixed; inset: 0; color: #c33; font: 11px ui-monospace,monospace; padding: 8px; white-space: pre-wrap; }
+</style>
+<canvas id="stage"></canvas>
+<div id="err"></div>
+
+<script src="lib/live2dcubismcore.min.js"></script>
+<script src="lib/pixi.min.js"></script>
+<script src="lib/cubism4.min.js"></script>
+<script>
+// Message first, stack second. The first version printed e.stack, which begins with the frames and
+// pushed the one line that says *what went wrong* off the top of the window.
+const fail = (e) => {
+  const box = document.getElementById('err');
+  const head = (e && e.name ? e.name + ': ' : '') + (e && e.message ? e.message : String(e));
+  box.textContent = head + '\n\n' + ((e && e.stack) ? e.stack : '');
+};
+window.onerror = (m, src, l, c, e) => fail(e || m);
+window.addEventListener('unhandledrejection', (ev) => fail(ev.reason));
+
+(async () => {
+  try {
+    const app = new PIXI.Application({
+      view: document.getElementById('stage'),
+      // The whole point: the page must composite onto whatever is behind the window.
+      backgroundAlpha: 0,
+      resizeTo: window,
+      antialias: true,
+      // Needed to read back what was drawn. Without it the drawing buffer is cleared as soon as it
+      // has been composited, and every measurement comes back empty.
+      preserveDrawingBuffer: true,
+    });
+
+    // Which character, passed in the URL rather than compiled in: the page is one renderer for
+    // every model the machine has, and the app decides which.
+    const name = new URLSearchParams(location.search).get('model') || 'Hiyori';
+    const model = await PIXI.live2d.Live2DModel.from(`model/${name}/${name}.model3.json`);
+    app.stage.addChild(model);
+
+    // The model ships with idle motions that animate the mouth themselves. Left running, they
+    // overwrite whatever the voice sets — the log showed our value at 0.00 and the model's at 1.00,
+    // which is two writers fighting over one parameter, not a broken bridge.
+    model.internalModel.motionManager.stopAllMotions();
+
+    // Fit the model to the window by its own bounds rather than a guessed scale: every model is
+    // authored at a different size, and a constant here is a different wrong answer per character.
+    // Framed on the character, not on the canvas.
+    //
+    // A Cubism model carries its own canvas — Rice's is 4500x3000 — and the figure is not
+    // necessarily in the middle of it. Fitting the canvas therefore centres the *canvas*, and the
+    // character lands wherever the artist happened to put it, which for Rice is well off to one
+    // side. The same trap as a Shimeji sprite adrift in a large transparent PNG, and the same
+    // answer: measure where the pixels actually are.
+    //
+    // Measured from the rendered result rather than from drawable vertices, because the pixels are
+    // the one thing that needs no assumption about which coordinate space Cubism reports in.
+    model.anchor.set(0.5, 1.0);
+
+    // Local, i.e. divided out by the scale they were measured at, so a resize can reapply them.
+    let offsetX = 0, offsetY = 0, figureHeight = model.internalModel.height;
+
+    // Measured off the visible canvas rather than by extracting the model into its own texture.
+    //
+    // `extract.canvas(model)` returns a correctly-sized 4500x3000 image with nothing in it: the
+    // Cubism renderer draws straight to the main framebuffer, so there is nothing for the extractor
+    // to capture. Reading the canvas that was actually drawn needs no cooperation from the runtime
+    // at all — and it is 441x400 instead of 13.5 million pixels.
+    const measure = () => {
+      // Frame the whole model canvas first, so the figure is certainly somewhere on screen.
+      const s0 = Math.min(app.renderer.width / model.internalModel.width,
+                          app.renderer.height / model.internalModel.height);
+      model.scale.set(s0);
+      model.position.set(app.renderer.width / 2, app.renderer.height);
+      app.renderer.render(app.stage);
+
+      const w = app.view.width, h = app.view.height;
+      const probe = document.createElement('canvas');
+      probe.width = w;
+      probe.height = h;
+      const ctx = probe.getContext('2d');
+      ctx.drawImage(app.view, 0, 0);
+      const data = ctx.getImageData(0, 0, w, h).data;
+
+      let minX = w, minY = h, maxX = -1, maxY = -1;
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          if (data[(y * w + x) * 4 + 3] <= 8) continue;
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+      if (maxX < minX || maxY < minY) { console.log('measure: nothing opaque'); return false; }
+
+      // Canvas pixels are device pixels; the model lives in CSS points.
+      const dpr = w / app.renderer.width;
+      const cx = ((minX + maxX + 1) / 2) / dpr;
+      const feet = ((maxY + 1) / dpr);
+      const height = (maxY + 1 - minY) / dpr;
+
+      // Back out to units independent of the scale they were measured at, so a resize can reapply.
+      offsetX = (cx - model.x) / s0;
+      offsetY = (feet - model.y) / s0;
+      figureHeight = height / s0;
+      console.log('figure h=' + height.toFixed(0) + ' offset=' + offsetX.toFixed(0) + ',' + offsetY.toFixed(0)
+        + ' local height=' + figureHeight.toFixed(0)
+        + ' of canvas ' + model.internalModel.width.toFixed(0) + 'x' + model.internalModel.height.toFixed(0));
+      return true;
+    };
+
+    const measured = measure();
+
+    const fit = () => {
+      // A little headroom, so hair that swings past the silhouette does not clip at the top.
+      const s = (app.renderer.height * 0.94) / figureHeight;
+      model.scale.set(s);
+      // offsetY is already the anchor-to-*feet* distance. Subtracting the figure's height from it
+      // as well pushes the whole character below the canvas — which is exactly what it did, and the
+      // symptom was an empty box rather than a misplaced one.
+      model.position.set(
+        app.renderer.width / 2 - (measured ? offsetX * s : 0),
+        app.renderer.height - (measured ? offsetY * s : 0)
+      );
+    };
+    fit();
+    // Re-fit whenever the renderer's own size changes, not on window.resize. A WebView embedded in
+    // a SwiftUI layout is resized by its host without the page ever seeing a window resize event,
+    // so the model stayed anchored to whatever the size was on the first frame — visibly off-centre
+    // in the picker, which is the one place someone is looking at it closely.
+    let lastW = 0, lastH = 0;
+    app.ticker.add(() => {
+      if (app.renderer.width !== lastW || app.renderer.height !== lastH) {
+        lastW = app.renderer.width;
+        lastH = app.renderer.height;
+        fit();
+      }
+    }, undefined, PIXI.UPDATE_PRIORITY.HIGH);
+
+    // The one parameter that matters for a dictation app: the mouth follows the voice. Driven from
+    // Swift later; for now a synthetic envelope proves the parameter is reachable at all.
+    const core = model.internalModel.coreModel;
+
+    // The voice arrives from Swift one number at a time. Smoothing lives here rather than there:
+    // a mouth driven straight from the raw level chatters, and chattering reads as broken rather
+    // than as speech — the same lesson the sprite renderer learned.
+    let target = 0, mouth = 0, t = 0;
+    window.__setLevel = (v) => { target = Math.max(0, Math.min(1, v)); };
+
+    // LOW priority: PIXI updates the model at NORMAL, so a parameter written at NORMAL is a coin
+    // flip against the model's own physics and motion pass. Writing last is the only way to win.
+    app.ticker.add(() => {
+      const dt = app.ticker.deltaMS / 1000;
+      t += dt;
+      mouth += (target - mouth) * (1 - Math.pow(0.001, dt));
+      core.setParameterValueById('ParamMouthOpenY', mouth);
+      // Alive even in silence: a model that only moves when you speak is a photograph between
+      // sentences.
+      core.setParameterValueById('ParamBreath', (Math.sin(t * 1.9) + 1) / 2);
+      core.setParameterValueById('ParamBodyAngleX', Math.sin(t * 0.7) * 5);
+      core.setParameterValueById('ParamAngleZ', Math.sin(t * 0.5) * 4);
+    }, undefined, PIXI.UPDATE_PRIORITY.LOW);
+
+    // Report what the model is actually set to, not what we think we sent. The claim under test is
+    // Swift → JS → Cubism parameter, and only the last link can confirm it.
+
+    window.__ready = true;
+  } catch (e) {
+    fail(e && e.stack ? e.stack : e);
+  }
+})();
+</script>

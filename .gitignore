@@ -2,6 +2,8 @@ build/
 .DS_Store
 *.swiftmodule
 
-# Live2D runtime and sample models: Cubism Core is proprietary and the sample characters are
-# Live2D's. Downloaded per-machine by Tools/fetch-live2d.sh, never committed.
-Live2D/
+# The Cubism runtime and the sample characters are downloaded per-machine into
+# ~/Library/Application Support/Hearo/Live2D — outside the repository, so nothing here needs to
+# ignore them. An earlier `Live2D/` rule did, and on macOS (core.ignorecase defaults to true) it
+# also silently swallowed Resources/live2d/pet.html — our own source, kept out of the repo by a
+# rule aimed at somebody else's binaries, with no error anywhere to say so.
