@@ -416,4 +416,51 @@ check("a small off-centre figure",
 check("an empty box has no crop",
       fmt(ShimejiImport.cropRect(around: .zero, imageWidth: 100, imageHeight: 100)), "nil")
 
+print("desktop pet behaviour")
+
+// A fixed sequence of rolls must produce a fixed pet. Randomness is injected precisely so that
+// "gravity works" is a claim a test can make rather than something you decide by watching.
+let world = CGRect(x: 0, y: 100, width: 1000, height: 800)
+func rolls(_ values: [Double]) -> () -> Double {
+    var i = 0
+    return { defer { i += 1 }; return values[i % values.count] }
+}
+
+// Falls from mid-air, lands exactly on the floor, and stops.
+var pet = PetBehavior(position: CGPoint(x: 500, y: 600))
+pet.startFalling()
+for _ in 0..<600 { pet.advance(dt: 1.0 / 60, in: world, roll: rolls([0.5])) }
+check("lands on the floor", String(format: "%.1f", pet.position.y), "100.0")
+check("stops falling once landed", pet.fallSpeed == 0 ? "stopped" : "still falling", "stopped")
+
+// A big dt — the machine slept — must not teleport it through the floor.
+var slept = PetBehavior(position: CGPoint(x: 500, y: 300))
+slept.startFalling()
+slept.advance(dt: 3600, in: world, roll: rolls([0.5]))
+check("a slept-through frame does not fall out of the world",
+      slept.position.y >= world.minY ? "inside" : "escaped", "inside")
+
+// Walking into the right wall turns it around instead of piling it up there.
+var walker = PetBehavior(position: CGPoint(x: 995, y: 100))
+walker.action = .walking(dx: 1)
+walker.timeLeft = 100
+// Real frames, not one big step: advance() clamps dt to 50ms so a slept-through frame cannot
+// teleport the pet, which means a single large dt moves it barely at all. The first version of this
+// test passed dt: 0.5, watched it travel 2pt, and concluded the turn was broken.
+for _ in 0..<20 { walker.advance(dt: 1.0 / 60, in: world, roll: rolls([0.5])) }
+check("turns at the right wall", walker.action == .walking(dx: -1) ? "turned" : "stuck", "turned")
+check("stays inside the right wall", walker.position.x <= world.maxX ? "inside" : "outside", "inside")
+
+// Held by the mouse: gravity waits.
+var held = PetBehavior(position: CGPoint(x: 500, y: 600))
+held.startFalling()
+held.isHeld = true
+held.advance(dt: 1.0, in: world, roll: rolls([0.5]))
+check("gravity waits while held", String(format: "%.0f", held.position.y), "600")
+
+// Facing is remembered when it stops, rather than snapping back to the right.
+var turner = PetBehavior(position: CGPoint(x: 500, y: 100))
+turner.action = .standing
+check("standing keeps the direction it was facing", String(turner.facing(previous: -1)), "-1.0")
+
 exit(failures == 0 ? 0 : 1)

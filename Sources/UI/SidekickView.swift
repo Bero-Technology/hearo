@@ -124,9 +124,14 @@ private struct CropTo: ViewModifier {
     func body(content: Content) -> some View {
         guard let r = rect, r.count == 4, r[2] > 0, r[3] > 0 else { return AnyView(content) }
         let anchor = UnitPoint(x: r[0] + r[2] / 2, y: r[1] + r[3] / 2)
+        // Scaled by the *larger* side. The frame is square and the zoom is uniform, so dividing by
+        // the height alone silently makes the crop's width mean nothing: a character wider than it
+        // is tall gets both sides sliced off, which on the official Shimeji mascot — who is almost
+        // entirely head — cut the head in half and looked like a rendering bug rather than a
+        // framing one. Fitting the longer side guarantees the whole box is inside the frame.
         return AnyView(
             content
-                .scaleEffect(1 / r[3], anchor: anchor)
+                .scaleEffect(1 / max(r[2], r[3]), anchor: anchor)
                 .clipped()
         )
     }

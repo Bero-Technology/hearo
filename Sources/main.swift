@@ -20,6 +20,11 @@ let previewKit: String? = CommandLine.arguments.firstIndex(of: "--preview")
 ///
 /// The settings window has no install button yet, and a format nobody can get a character into is
 /// not testable. This is the door, ahead of the doorbell.
+/// `--pet` runs only the desktop pet: no hotkey, no microphone, no socket. The behaviour layer is
+/// the thing under test, and testing it through a full dictation session would test everything else
+/// as well.
+let petOnly = CommandLine.arguments.contains("--pet")
+
 let importPath: String? = CommandLine.arguments.firstIndex(of: "--import")
     .flatMap { CommandLine.arguments.indices.contains($0 + 1) ? CommandLine.arguments[$0 + 1] : nil }
 
@@ -30,7 +35,7 @@ MainActor.assumeIsolated {
     // command line modes do neither — they render a window or write a folder and exit — so they are
     // allowed alongside the running app. Listing them one by one is how --import ended up blocked
     // by a guard written for a problem it does not have.
-    let oneShot = previewing || importPath != nil
+    let oneShot = previewing || petOnly || importPath != nil
     let others = oneShot ? [] : NSRunningApplication.runningApplications(withBundleIdentifier: AppInfo.bundleID)
         .filter { $0 != NSRunningApplication.current }
     if let existing = others.first {
@@ -54,6 +59,20 @@ MainActor.assumeIsolated {
             print("install failed: \(error.localizedDescription)")
             exit(1)
         }
+    }
+    if petOnly {
+        let engine = DictationEngine()
+        PetController.shared.attach(engine)
+        PetController.shared.start()
+        // Same escape hatches as the preview: a borderless click-through window at floating level
+        // has no close button, and something with no way out of it must not be shipped twice.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 120) { NSApp.terminate(nil) }
+        _ = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { event in
+            if event.keyCode == 53 { MainActor.assumeIsolated { NSApp.terminate(nil) } }
+        }
+        L("pet-only mode: 120s, Esc to quit")
+        app.run()
+        exit(0)
     }
     if previewing {
         let preview = SidekickPreview()
