@@ -268,6 +268,9 @@ final class PetController: NSObject {
             model.action = behavior.action
         case .performing:
             performance.advance(dt: dt)
+            // Turn to face the way it is about to walk, before it starts walking. A character that
+            // slides off still facing you is being moved; one that turns first is leaving.
+            model.facing = performance.exit > 0 ? -1 : 1
             model.rise = performance.rise
             model.exit = performance.exit
             model.letter = performance.letter
@@ -482,13 +485,20 @@ private struct PetView: View {
                 // the character — it has to, or a wide pose clips — and travelling the full window
                 // height means the climb is longer than the thing climbing, which reads as a big
                 // gesture for a small character.
-                .offset(x: model.exit * 150, y: (1 - model.rise) * model.travel)
-                .opacity(1 - model.exit)
-                // The pill's own arrival spring. Sharing the constant rather than copying its
-                // numbers is the point: when the HUD's timing is retuned the pet follows, and the
-                // two never drift into looking like separate pieces of software.
+                // Leaving is a few steps sideways *and* sinking back where it came from. A purely
+                // horizontal slide is what made the exit feel stiff: the character arrived by
+                // climbing out of the floor and then left by being dragged off a shelf, two
+                // unrelated motions bolted to the same object.
+                .offset(x: model.exit * 54,
+                        y: (1 - model.rise) * model.travel + model.exit * model.travel)
+                // Fades late, so most of the exit is movement rather than a dissolve.
+                .opacity(model.exit > 0.6 ? max(0, 1 - (model.exit - 0.6) / 0.4) : 1)
+                // Entrances spring, exits ease. The pill's arrival spring is shared deliberately —
+                // retuning the HUD retunes the pet — but a spring on the way *out* overshoots, and
+                // an overshoot pointing back towards the viewer reads as the character changing its
+                // mind rather than leaving.
                 .animation(Design.grow, value: model.rise)
-                .animation(Design.grow, value: model.exit)
+                .animation(.easeInOut(duration: PetPerformance.leaveTime * 0.9), value: model.exit)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         .clipped()

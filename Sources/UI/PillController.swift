@@ -143,7 +143,13 @@ private struct PillContainer: View {
     @ObservedObject private var installed = SidekickStore.shared
 
     var body: some View {
-        ZStack(alignment: .bottom) {
+        // Anchored by its left edge, not centred.
+        //
+        // The capsule grew symmetrically, so the moment it had something to say it expanded into
+        // whatever was beside it — which is now a character, and the two overlapped. Growing
+        // rightwards also happens to be the truer motion: the text arrives left to right, and a
+        // stable left edge is what lets anything be placed next to the pill at all.
+        ZStack(alignment: .bottomLeading) {
             if engine.phase != .idle {
                 // The character and the capsule are two independent layers on purpose: the capsule
                 // keeps owning information (waveform, result), the character owns personality. It
@@ -158,7 +164,10 @@ private struct PillContainer: View {
                 ))
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // At rest the capsule still sits exactly where it did — centred on the screen. What changed
+        // is which edge stays put as it grows.
+        .padding(.leading, (640 + Design.panelInset * 2) / 2 - Design.pillCollapsedWidth / 2)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
         .animation(Design.grow, value: engine.phase == .idle)
     }
 
