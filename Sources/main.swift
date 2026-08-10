@@ -16,12 +16,22 @@ let previewing = CommandLine.arguments.contains("--preview")
 let previewKit: String? = CommandLine.arguments.firstIndex(of: "--preview")
     .flatMap { CommandLine.arguments.indices.contains($0 + 1) ? CommandLine.arguments[$0 + 1] : nil }
 
+/// `--import <path>` installs a kit or a Shimeji set from the command line.
+///
+/// The settings window has no install button yet, and a format nobody can get a character into is
+/// not testable. This is the door, ahead of the doorbell.
+let importPath: String? = CommandLine.arguments.firstIndex(of: "--import")
+    .flatMap { CommandLine.arguments.indices.contains($0 + 1) ? CommandLine.arguments[$0 + 1] : nil }
+
 // Top-level code is not main-actor isolated, but it does run on the main thread — assert that
 // once here so the rest of the app can stay @MainActor without hops.
 MainActor.assumeIsolated {
-    // A second copy would register a competing global hotkey and fight over the mic. A preview is
-    // neither, so it is allowed alongside the real one.
-    let others = previewing ? [] : NSRunningApplication.runningApplications(withBundleIdentifier: AppInfo.bundleID)
+    // A second copy would register a competing global hotkey and fight over the mic. The one-shot
+    // command line modes do neither — they render a window or write a folder and exit — so they are
+    // allowed alongside the running app. Listing them one by one is how --import ended up blocked
+    // by a guard written for a problem it does not have.
+    let oneShot = previewing || importPath != nil
+    let others = oneShot ? [] : NSRunningApplication.runningApplications(withBundleIdentifier: AppInfo.bundleID)
         .filter { $0 != NSRunningApplication.current }
     if let existing = others.first {
         L("already running (pid \(existing.processIdentifier)) — exiting")
@@ -33,6 +43,18 @@ MainActor.assumeIsolated {
     // are dictating into.
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
+    if let importPath {
+        do {
+            let kit = try SidekickStore.shared.install(
+                from: URL(fileURLWithPath: importPath), replacing: true
+            )
+            print("installed: \(kit.manifest.name)  (\(kit.manifest.layers.count) 层)")
+            exit(0)
+        } catch {
+            print("install failed: \(error.localizedDescription)")
+            exit(1)
+        }
+    }
     if previewing {
         let preview = SidekickPreview()
         preview.show(kitNamed: previewKit)

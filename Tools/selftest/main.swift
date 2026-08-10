@@ -393,4 +393,27 @@ check("still standing after a week", stale(7), "fresh")
 check("retested after a fortnight", stale(14), "stale")
 check("retested well after", stale(30), "stale")
 
+print("shimeji import")
+
+// Shimeji art is a full-length figure adrift in a large transparent canvas, and every set puts it
+// somewhere different. The framing has to come from where the pixels are, not from a constant.
+func fmt(_ v: [Double]?) -> String {
+    guard let v else { return "nil" }
+    return v.map { String(format: "%.3f", $0) }.joined(separator: ",")
+}
+// A figure filling a 100x100 image exactly: keep the top 62%, pad the sides by 8% but clamp to
+// the image.
+check("a figure filling the canvas",
+      fmt(ShimejiImport.cropRect(around: CGRect(x: 0, y: 0, width: 100, height: 100),
+                                 imageWidth: 100, imageHeight: 100)),
+      "0.000,0.000,1.000,0.620")
+// Off-centre and small — the case a fixed guess always gets wrong.
+check("a small off-centre figure",
+      fmt(ShimejiImport.cropRect(around: CGRect(x: 40, y: 20, width: 20, height: 60),
+                                 imageWidth: 100, imageHeight: 100)),
+      "0.384,0.200,0.232,0.372")
+// Degenerate input must not produce a crop that divides by zero downstream.
+check("an empty box has no crop",
+      fmt(ShimejiImport.cropRect(around: .zero, imageWidth: 100, imageHeight: 100)), "nil")
+
 exit(failures == 0 ? 0 : 1)

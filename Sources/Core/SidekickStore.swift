@@ -172,6 +172,17 @@ final class SidekickStore: ObservableObject {
             try? fm.removeItem(at: destination)
             throw InstallError.noImages
         }
+
+        // A Shimeji set brings thousands of existing characters and none of our manifest. Write one
+        // rather than leaning on the "first PNG alphabetically" fallback: that picks shime1.png by
+        // luck of string sorting, and it would place a full-length figure uncropped.
+        if !fm.fileExists(atPath: destination.appendingPathComponent(Self.manifestName).path),
+           ShimejiImport.looksLikeShimeji(destination),
+           let generated = ShimejiImport.manifest(for: destination, name: name),
+           let data = try? JSONEncoder().encode(generated) {
+            writePrivately(data, to: destination.appendingPathComponent(Self.manifestName))
+            L("read \(name) as a Shimeji set — generated a manifest, crop \(generated.crop ?? [])")
+        }
         guard let kit = load(from: destination) else {
             try? fm.removeItem(at: destination)
             throw InstallError.noImages
