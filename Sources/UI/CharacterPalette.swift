@@ -1,0 +1,136 @@
+import AppKit
+import SwiftUI
+
+/// The waveform's colours, taken from the character standing next to it.
+///
+/// The HUD had one fixed amber-to-coral gradient, chosen when the pill was the only thing on
+/// screen. Now there is a character beside it, and a fixed accent means the two are next to each
+/// other without being related — the bar belongs to the app, the character belongs to whoever drew
+/// it. Sampling the art is what makes them one object.
+///
+/// Only vivid colour counts. A character is mostly skin, hair and cloth in muted tones, and the
+/// most *common* colour in almost any picture is a beige or a grey; a gradient built from that is a
+/// smudge. So near-transparent, near-grey and near-black pixels are all discarded before anything
+/// is counted, and what survives is the colour someone would actually name if you asked them what
+/// colour the character is.
+@MainActor
+enum CharacterPalette {
+    /// Nothing under this saturation is a colour for our purposes — it is a shade.
+    ///
+    /// Found rather than chosen. At 0.30 a character in a dark suit — Haru — yielded nothing at
+    /// all and fell back to the app's amber; at 0.22 she yields the plum of her hair against the
+    /// blue of her collar, which is what anyone would say her colours are. Below 0.22 the answers
+    /// stop changing, so that is the edge rather than a number that felt about right.
+    private static let minimumSaturation: CGFloat = 0.22
+    /// Nor is anything this dark: a saturated near-black reads as black.
+    private static let minimumBrightness: CGFloat = 0.25
+    /// Below this many qualifying pixels, the picture has no colour worth borrowing.
+    private static let minimumSamples = 40
+
+    /// Two colours for the gradient, or nil to keep the app's own.
+    static func gradient(for id: String) -> (Color, Color)? {
+        if let stated = builtinGradient(for: id) { return stated }
+        guard let image = artwork(for: id) else { return nil }
+        return extract(from: image)
+    }
+
+    /// Where to find a picture of this character.
+    private static func artwork(for id: String) -> CGImage? {
+        if let model = Builtin.live2dModel(of: id) {
+            // The thumbnail the picker already renders — no reason to render a second one.
+            return Live2DThumbnails.shared.image(for: model)?
+                .cgImage(forProposedRect: nil, context: nil, hints: nil)
+        }
+        if let kit = SidekickStore.shared.kits.first(where: { $0.id == id }),
+           let layer = kit.manifest.layers.first {
+            let url = kit.directory.appendingPathComponent(layer.file)
+            return NSImage(contentsOf: url)?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        }
+        // The drawn characters have no file to sample. They are also the two whose palettes are
+        // already known exactly, being written in Swift a few files away — reading them off a
+        // rendered bitmap would be a worse answer arrived at with more work.
+        return nil
+    }
+
+    /// The built-ins, stated rather than measured.
+    private static func builtinGradient(for id: String) -> (Color, Color)? {
+        switch id {
+        case Builtin.cat:
+            // The Bengal's aqua eyes and its silver coat — the two things the drawing is about.
+            return (Color(red: 0.35, green: 0.78, blue: 0.79), Color(red: 0.71, green: 0.73, blue: 0.77))
+        default:
+            // The drawn girl was coloured from the app's own palette in the first place, so there is
+            // nothing to borrow: the answer is the default, and saying so beats computing it.
+            return nil
+        }
+    }
+
+    // MARK: - Sampling
+
+    private static func extract(from image: CGImage) -> (Color, Color)? {
+        // Downsampled hard. A thumbnail is already small and this is a question about broad areas
+        // of colour, not about detail — 64x64 is 4096 samples, which is plenty and instant.
+        let side = 64
+        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        guard let ctx = CGContext(
+            data: &pixels, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        ctx.interpolationQuality = .medium
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+
+        // Hue histogram, weighted by how colourful each pixel is: a strong red counts for more than
+        // a washed-out one, which is what stops a large pale area outvoting a small vivid one.
+        let buckets = 24
+        var weight = [CGFloat](repeating: 0, count: buckets)
+        var sumSat = [CGFloat](repeating: 0, count: buckets)
+        var sumBright = [CGFloat](repeating: 0, count: buckets)
+        var count = [Int](repeating: 0, count: buckets)
+        var counted = 0
+
+        for i in stride(from: 0, to: pixels.count, by: 4) {
+            let a = CGFloat(pixels[i + 3]) / 255
+            guard a > 0.5 else { continue }
+            // Premultiplied: undo it, or every semi-transparent edge reads as darker than it is.
+            let r = CGFloat(pixels[i]) / 255 / a
+            let g = CGFloat(pixels[i + 1]) / 255 / a
+            let b = CGFloat(pixels[i + 2]) / 255 / a
+            var h: CGFloat = 0, s: CGFloat = 0, v: CGFloat = 0
+            NSColor(srgbRed: min(1, r), green: min(1, g), blue: min(1, b), alpha: 1)
+                .getHue(&h, saturation: &s, brightness: &v, alpha: nil)
+            guard s >= minimumSaturation, v >= minimumBrightness else { continue }
+            let bucket = min(buckets - 1, Int(h * CGFloat(buckets)))
+            weight[bucket] += s * v
+            sumSat[bucket] += s
+            sumBright[bucket] += v
+            count[bucket] += 1
+            counted += 1
+        }
+        guard counted >= minimumSamples else { return nil }
+
+        let ranked = weight.indices.sorted { weight[$0] > weight[$1] }
+        guard let first = ranked.first, weight[first] > 0 else { return nil }
+
+        func colour(_ bucket: Int) -> Color {
+            let n = CGFloat(max(1, count[bucket]))
+            let hue = (CGFloat(bucket) + 0.5) / CGFloat(buckets)
+            // Floors, not the raw averages. A HUD accent that comes out dusty is technically the
+            // character's colour and visibly a mistake — the bar has to read as lit.
+            let sat = max(0.45, min(1, sumSat[bucket] / n))
+            let bright = max(0.62, min(1, sumBright[bucket] / n))
+            return Color(hue: Double(hue), saturation: Double(sat), brightness: Double(bright))
+        }
+
+        // A second hue far enough away to read as a gradient rather than as a flat fill. Adjacent
+        // buckets are the same colour twice, which is a solid bar with extra steps.
+        let second = ranked.dropFirst().first { abs($0 - first) >= 4 && weight[$0] > 0 }
+        guard let second else {
+            // One hue only: make the gradient out of its own light and dark, so there is still
+            // motion across the bar.
+            let base = colour(first)
+            return (base, base.opacity(0.55))
+        }
+        return (colour(first), colour(second))
+    }
+}

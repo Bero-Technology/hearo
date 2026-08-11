@@ -148,6 +148,10 @@ struct PillView: View {
 // MARK: - Waveform
 
 struct Waveform: View {
+    /// The bar wears the character's colours, so the two read as one object rather than as an app
+    /// accent that happens to be standing next to somebody else's artwork.
+    @ObservedObject private var palette = PaletteStore.shared
+
     enum State {
         case waking
         case live
@@ -161,7 +165,7 @@ struct Waveform: View {
         Group {
             switch state {
             case .live:
-                bars(levels, tint: AnyShapeStyle(Design.liveGradient))
+                bars(levels, tint: AnyShapeStyle(palette.gradient))
                     .animation(Design.bars, value: levels)
             case .settling:
                 bars(levels, tint: AnyShapeStyle(Design.warm.opacity(0.55)))

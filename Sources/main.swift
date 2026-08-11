@@ -28,6 +28,10 @@ let petOnly = CommandLine.arguments.contains("--pet")
 /// `--pick` opens the character picker on its own — the window is otherwise only reachable through
 /// a menu, which makes it the one piece of UI that cannot be looked at while building it.
 let picking = CommandLine.arguments.contains("--pick")
+/// `--palette` prints the colour sampled from every installed character and exits. A sampler that
+/// quietly returns grey looks exactly like one that is switched off, and neither is visible from
+/// the outside without this.
+let palette = CommandLine.arguments.contains("--palette")
 
 /// A synthetic speech envelope for the Live2D spike: syllables inside an arc, then silence.
 @MainActor
@@ -70,7 +74,7 @@ MainActor.assumeIsolated {
     // command line modes do neither — they render a window or write a folder and exit — so they are
     // allowed alongside the running app. Listing them one by one is how --import ended up blocked
     // by a guard written for a problem it does not have.
-    let oneShot = previewing || petOnly || picking || live2dPath != nil || importPath != nil
+    let oneShot = previewing || petOnly || picking || palette || live2dPath != nil || importPath != nil
     let others = oneShot ? [] : NSRunningApplication.runningApplications(withBundleIdentifier: AppInfo.bundleID)
         .filter { $0 != NSRunningApplication.current }
     if let existing = others.first {
@@ -124,6 +128,22 @@ MainActor.assumeIsolated {
         }
         L("live2d spike: 90s, Esc to quit")
         app.run()
+        exit(0)
+    }
+    if palette {
+        for entry in CharacterCatalog.all() {
+            let name = "\(entry.name)（\(entry.kind)）"
+            if let g = CharacterPalette.gradient(for: entry.id) {
+                func hex(_ c: Color) -> String {
+                    let ns = NSColor(c).usingColorSpace(.sRGB) ?? .white
+                    return String(format: "#%02X%02X%02X", Int(ns.redComponent * 255),
+                                  Int(ns.greenComponent * 255), Int(ns.blueComponent * 255))
+                }
+                print("  \(name.padding(toLength: 26, withPad: " ", startingAt: 0)) \(hex(g.0)) → \(hex(g.1))")
+            } else {
+                print("  \(name.padding(toLength: 26, withPad: " ", startingAt: 0)) 没有可用的颜色，沿用 App 自己的")
+            }
+        }
         exit(0)
     }
     if picking {
