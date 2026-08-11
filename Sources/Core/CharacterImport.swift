@@ -37,6 +37,26 @@ enum CharacterImport {
     private static let maxFileBytes = 32 * 1024 * 1024
     private static let maxTotalBytes = 256 * 1024 * 1024
 
+    /// Download an official sample and install it.
+    ///
+    /// Same door as a local file once the bytes are here: the only difference between "I downloaded
+    /// this" and "the app downloaded it" is who waited.
+    static func download(_ entry: Live2DCatalog.Entry) async throws -> String {
+        var request = URLRequest(url: entry.url)
+        request.timeoutInterval = 120
+        let (temp, response) = try await URLSession.shared.download(for: request)
+        if let http = response as? HTTPURLResponse, http.statusCode != 200 {
+            throw Failure.unreadable
+        }
+        // Renamed before unpacking: the archive's own name is what the installed character ends up
+        // being called when the model inside has no better one.
+        let named = temp.deletingLastPathComponent().appendingPathComponent("\(entry.id).zip")
+        try? FileManager.default.removeItem(at: named)
+        try FileManager.default.moveItem(at: temp, to: named)
+        defer { try? FileManager.default.removeItem(at: named) }
+        return try install(from: named)
+    }
+
     /// Returns the id to select, i.e. `live2d:Name` or the kit's own id.
     @discardableResult
     static func install(from source: URL) throws -> String {
@@ -54,26 +74,36 @@ enum CharacterImport {
             payload = scratch
         }
 
-        // A Live2D model announces itself with one file, wherever in the tree it happens to sit.
-        if let manifest = findModel3(in: payload) {
-            return try installLive2D(manifest: manifest, root: payload)
+        // Every model in there, not the first one. Live2D ships Tororo and Hijiki — two cats — in
+        // one archive, and Epsilon comes as a free and a pro version side by side; taking only the
+        // first would quietly throw away half of what someone downloaded.
+        let manifests = findModel3(in: payload)
+        if !manifests.isEmpty {
+            var installed: [String] = []
+            for manifest in manifests {
+                if let id = try? installLive2D(manifest: manifest) { installed.append(id) }
+            }
+            guard let first = installed.first else { throw Failure.alreadyThere(manifests[0].lastPathComponent) }
+            if installed.count > 1 { L("imported \(installed.count) characters from one archive") }
+            return first
         }
         // Otherwise let the kit installer decide; it has its own, stricter rules.
         let kit = try SidekickStore.shared.install(from: source)
         return kit.id
     }
 
-    private static func findModel3(in root: URL) -> URL? {
+    private static func findModel3(in root: URL) -> [URL] {
         let fm = FileManager.default
+        var found: [URL] = []
         let walker = fm.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey],
                                    options: [.skipsHiddenFiles])
         while let url = walker?.nextObject() as? URL {
-            if url.lastPathComponent.lowercased().hasSuffix(".model3.json") { return url }
+            if url.lastPathComponent.lowercased().hasSuffix(".model3.json") { found.append(url) }
         }
-        return nil
+        return found.sorted { $0.path < $1.path }
     }
 
-    private static func installLive2D(manifest: URL, root: URL) throws -> String {
+    private static func installLive2D(manifest: URL) throws -> String {
         let fm = FileManager.default
         // The model's own name, taken from its manifest rather than from the folder someone
         // happened to unzip into: `Hiyori.model3.json` is what the runtime will look for, and a

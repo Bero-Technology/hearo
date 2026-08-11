@@ -35,6 +35,10 @@ let picking = CommandLine.arguments.contains("--pick")
 /// first attempt to verify character switching did exactly that and reported success from a code
 /// path it had never run.
 let switchTest = CommandLine.arguments.contains("--switch-test")
+/// `--download <id>` fetches one official sample through the app's own path, so the whole chain —
+/// catalogue, archive, unpack, install — is exercised rather than described.
+let downloadID: String? = CommandLine.arguments.firstIndex(of: "--download")
+    .flatMap { CommandLine.arguments.indices.contains($0 + 1) ? CommandLine.arguments[$0 + 1] : nil }
 /// `--palette` prints the colour sampled from every installed character and exits. A sampler that
 /// quietly returns grey looks exactly like one that is switched off, and neither is visible from
 /// the outside without this.
@@ -81,7 +85,7 @@ MainActor.assumeIsolated {
     // command line modes do neither — they render a window or write a folder and exit — so they are
     // allowed alongside the running app. Listing them one by one is how --import ended up blocked
     // by a guard written for a problem it does not have.
-    let oneShot = previewing || petOnly || picking || palette || switchTest || live2dPath != nil || importPath != nil
+    let oneShot = previewing || petOnly || picking || palette || switchTest || downloadID != nil || live2dPath != nil || importPath != nil
     let others = oneShot ? [] : NSRunningApplication.runningApplications(withBundleIdentifier: AppInfo.bundleID)
         .filter { $0 != NSRunningApplication.current }
     if let existing = others.first {
@@ -160,6 +164,25 @@ MainActor.assumeIsolated {
     if picking {
         app.setActivationPolicy(.regular)
         CharacterPicker.shared.show()
+        app.run()
+        exit(0)
+    }
+    if let downloadID {
+        Task { @MainActor in
+            do {
+                let list = try await Live2DCatalog.fetch()
+                print("清单里 \(list.count) 个")
+                guard let entry = list.first(where: { $0.id == downloadID }) else {
+                    print("没有叫 \(downloadID) 的"); exit(1)
+                }
+                let id = try await CharacterImport.download(entry)
+                print("装好了：\(id)")
+                print("现在的模型：\(Live2DView.installedModels().joined(separator: ", "))")
+                exit(0)
+            } catch {
+                print("失败：\(error.localizedDescription)"); exit(1)
+            }
+        }
         app.run()
         exit(0)
     }

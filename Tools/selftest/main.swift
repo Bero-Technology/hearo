@@ -507,4 +507,43 @@ stalled.cue(.begin)
 stalled.advance(dt: 3600)
 check("one huge frame does not skip ahead", String(describing: stalled.stage), "recording")
 
+print("live2d catalogue")
+
+// A parser for somebody else's published file is exactly the thing that breaks quietly when they
+// reformat it, so the shape it expects is pinned here against a captured sample.
+let catalogueSample = """
+    const fileDataArray = {
+        // ハル
+        haru: {
+            models: [
+                { lang: "ja", url: "haru/haru_ja.zip" },
+            ]
+        },
+        // 桃瀬ひより
+        hiyori: {
+            models: [
+                { lang: "ja", url: "hiyori/hiyori_ja.zip" },
+                { lang: "en", url: "hiyori/hiyori_en.zip" },
+            ]
+        },
+    };
+"""
+let catalogue = Live2DCatalog.parse(catalogueSample)
+check("both entries are found", String(catalogue.count), "2")
+check("sorted by id", catalogue.map(\.id).joined(separator: ","), "haru,hiyori")
+// English where there is one — the difference is the bundled documentation, not the model.
+check("prefers the English archive",
+      catalogue.first { $0.id == "hiyori" }?.url.lastPathComponent ?? "nil", "hiyori_en.zip")
+check("falls back to Japanese",
+      catalogue.first { $0.id == "haru" }?.url.lastPathComponent ?? "nil", "haru_ja.zip")
+check("built against their CDN",
+      catalogue.first?.url.absoluteString.hasPrefix("https://cubism.live2d.com/sample-data/bin/") == true
+        ? "yes" : "no", "yes")
+// Garbage in must not produce half-formed entries.
+check("nonsense yields nothing", String(Live2DCatalog.parse("not javascript at all").count), "0")
+// A name a person would read, not the raw key.
+check("titles are readable",
+      Live2DCatalog.Entry(id: "koharu_haruto", url: URL(string: "https://x/y.zip")!).title,
+      "Koharu Haruto")
+
 exit(failures == 0 ? 0 : 1)

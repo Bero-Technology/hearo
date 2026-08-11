@@ -53,6 +53,7 @@ private struct CharacterPickerView: View {
     @ObservedObject private var store = ConfigStore.shared
     @ObservedObject private var installed = SidekickStore.shared
     @ObservedObject private var thumbs = Live2DThumbnails.shared
+    @State private var showingStore = false
 
     private let cell = CGSize(width: 148, height: 190)
 
@@ -73,6 +74,9 @@ private struct CharacterPickerView: View {
             footer
         }
         .frame(minWidth: 520, minHeight: 420)
+        .sheet(isPresented: $showingStore) {
+            Live2DStoreView(onClose: { showingStore = false })
+        }
     }
 
     /// Rare things bottom-left behind a menu, the one ordinary action bottom-right, and the middle
@@ -113,7 +117,11 @@ private struct CharacterPickerView: View {
             }
 
             Spacer()
-            Button("导入角色…") { importCharacter() }
+            // Two ways in, because they are genuinely different acts: one uses a file you already
+            // have, the other goes and gets one. Hiding either behind the other makes somebody with
+            // no characters at all hunt for the door.
+            Button("从文件导入…") { importCharacter() }
+            Button("从 Live2D 下载…") { showingStore = true }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
