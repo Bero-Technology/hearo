@@ -41,8 +41,35 @@ enum CharacterPalette {
         }
     }
 
-    /// Sample and remember. Called during the one-time preparation pass, and lazily as a fallback
-    /// for anything that pass has not reached yet.
+    /// Give every character on this machine a colour on record.
+    ///
+    /// One call, and safe to call again: anything already done is skipped, so running it after
+    /// adding five more characters does those five and nothing else. That is the whole feature —
+    /// it was previously a side effect of opening the picker, which meant the only way to describe
+    /// it was to describe the picker.
+    ///
+    /// Live2D characters are sampled from their thumbnail, so any that have not been rendered yet
+    /// are queued for rendering; each one is sampled as its picture lands.
+    @discardableResult
+    static func prepareAll() -> (done: Int, skipped: Int, pending: Int) {
+        var done = 0, skipped = 0, pending = 0
+        for entry in CharacterCatalog.all() {
+            if case .unknown = Cache.read(entry.id) {} else { skipped += 1; continue }
+            if builtinGradient(for: entry.id) != nil { skipped += 1; continue }
+            if let model = Builtin.live2dModel(of: entry.id),
+               Live2DThumbnails.shared.image(for: model) == nil {
+                pending += 1
+                continue
+            }
+            prepare(entry.id)
+            done += 1
+        }
+        if pending > 0 { Live2DThumbnails.shared.ensure(Live2DView.installedModels()) }
+        L("colour setup: \(done) done, \(skipped) already known, \(pending) waiting on a thumbnail")
+        return (done, skipped, pending)
+    }
+
+    /// Sample and remember one character.
     @discardableResult
     static func prepare(_ id: String) -> (Color, Color)? {
         guard let image = artwork(for: id) else {

@@ -131,6 +131,10 @@ MainActor.assumeIsolated {
         exit(0)
     }
     if palette {
+        // Sets up whatever is missing, then prints the whole table. Running it twice is harmless
+        // and fast — the second run has nothing to do.
+        let summary = CharacterPalette.prepareAll()
+        print("新设置 \(summary.done) 个，已有 \(summary.skipped) 个，\(summary.pending) 个在等缩略图")
         for entry in CharacterCatalog.all() {
             let name = "\(entry.name)（\(entry.kind)）"
             if let g = CharacterPalette.gradient(for: entry.id) {

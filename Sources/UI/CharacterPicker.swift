@@ -93,6 +93,8 @@ private struct CharacterPickerView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
+            Button("检测颜色") { CharacterPalette.prepareAll() }
+                .help("给还没有配色的角色采一次色。已经有的会跳过，所以随时可以再点。")
             Button("导入角色…") { importCharacter() }
         }
         .padding(.horizontal, 16)
