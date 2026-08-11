@@ -45,6 +45,14 @@ let downloadID: String? = CommandLine.arguments.firstIndex(of: "--download")
 /// quietly returns grey looks exactly like one that is switched off, and neither is visible from
 /// the outside without this.
 let palette = CommandLine.arguments.contains("--palette")
+/// `--screen-test` prints which display the HUD would land on *right now*, and why.
+///
+/// Run from a terminal, the frontmost app is whatever you actually have in front — so this asks
+/// the real question against the real desktop. Trying to verify this by signalling the running app
+/// does not work: the signal arrives while Hearo itself is frontmost, the focused-window path is
+/// skipped by design, and the answer always comes back "pointer" from a code path the fix does not
+/// touch. Two invalid runs went that way before this flag existed.
+let screenTest = CommandLine.arguments.contains("--screen-test")
 
 /// A synthetic speech envelope for the Live2D spike: syllables inside an arc, then silence.
 @MainActor
@@ -87,7 +95,7 @@ MainActor.assumeIsolated {
     // command line modes do neither — they render a window or write a folder and exit — so they are
     // allowed alongside the running app. Listing them one by one is how --import ended up blocked
     // by a guard written for a problem it does not have.
-    let oneShot = previewing || petOnly || picking || showingStore || palette || switchTest || downloadID != nil || live2dPath != nil || importPath != nil
+    let oneShot = previewing || petOnly || picking || showingStore || palette || switchTest || screenTest || downloadID != nil || live2dPath != nil || importPath != nil
     let others = oneShot ? [] : NSRunningApplication.runningApplications(withBundleIdentifier: AppInfo.bundleID)
         .filter { $0 != NSRunningApplication.current }
     if let existing = others.first {
@@ -141,6 +149,28 @@ MainActor.assumeIsolated {
         }
         L("live2d spike: 90s, Esc to quit")
         app.run()
+        exit(0)
+    }
+    if screenTest {
+        let front = NSWorkspace.shared.frontmostApplication?.localizedName ?? "?"
+        let (screen, why) = PillController.decideScreen()
+        print("前台 App：\(front)")
+        print("辅助功能权限：\(AXIsProcessTrusted() ? "有" : "没有")")
+        if let centre = PillController.focusedWindowCentre() {
+            print("焦点窗口中心：\(centre)")
+        } else {
+            print("焦点窗口：问不到（AX 没给出窗口或位置）")
+        }
+        print("鼠标：\(NSEvent.mouseLocation)")
+        for s in NSScreen.screens {
+            let mark = s == screen ? "→" : " "
+            print("\(mark) 屏幕 frame=\(s.frame) visibleFrame=\(s.visibleFrame)")
+        }
+        print("选中依据：\(why)")
+        if let screen {
+            print("胶囊基线 y=\(PillController.capsuleBaseline(on: screen))")
+            print("浮窗 x=\(screen.frame.midX - (640 + Design.panelInset * 2) / 2)")
+        }
         exit(0)
     }
     if palette {
