@@ -75,30 +75,61 @@ private struct CharacterPickerView: View {
         .frame(minWidth: 520, minHeight: 420)
     }
 
+    /// Rare things bottom-left behind a menu, the one ordinary action bottom-right, and the middle
+    /// left empty unless something is actually happening.
+    ///
+    /// The first version put "检测颜色" next to "导入角色…" as equals. It is not one: it runs by
+    /// itself, and giving it a button of its own tells people they might need to press it — which
+    /// is untrue, and mildly alarming in the way that a "repair database" button is. The status
+    /// line also swapped between a hint and a progress bar, which made the whole strip feel like it
+    /// was moving underneath you.
     private var footer: some View {
         HStack(spacing: 10) {
+            Menu {
+                Button("重新检测颜色") { CharacterPalette.prepareAll() }
+                Button("打开角色文件夹") { revealCharacterFolder() }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .frame(width: 28)
+            .help("不常用的东西")
+
             if thumbs.total > 0 {
-                // Twenty silent seconds reads as a broken window. Saying what is happening, and how
-                // much of it is left, is the difference between waiting and wondering.
+                // Only while something is happening. Twenty silent seconds reads as a broken
+                // window, but a permanent status line reads as clutter.
                 ProgressView(value: Double(thumbs.total - thumbs.remaining), total: Double(thumbs.total))
-                    .frame(width: 120)
-                Text("正在准备角色 \(thumbs.total - thumbs.remaining)/\(thumbs.total)")
+                    .frame(width: 110)
+                Text("正在准备 \(thumbs.total - thumbs.remaining)/\(thumbs.total)")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
-            } else {
-                Text(Live2DView.isAvailable
-                     ? "点一下就换。选中的那个是活的，其余是它自己渲染出来的静图。"
-                     : "跑一次 ./Tools/fetch-live2d.sh 可以装上 Live2D 角色。")
+            } else if !Live2DView.isAvailable {
+                // The one hint worth keeping: without it, someone with no Live2D characters sees a
+                // short grid and no reason why.
+                Text("跑一次 ./Tools/fetch-live2d.sh 可以装上 Live2D 角色")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
             }
+
             Spacer()
-            Button("检测颜色") { CharacterPalette.prepareAll() }
-                .help("给还没有配色的角色采一次色。已经有的会跳过，所以随时可以再点。")
             Button("导入角色…") { importCharacter() }
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 14)
         .padding(.vertical, 10)
+    }
+
+    /// Show the characters in Finder rather than offering to delete them here.
+    ///
+    /// Removing a character is the obvious missing action, and deliberately not a button: these are
+    /// files in someone's own directory, several of which they downloaded themselves, and an app
+    /// that deletes them on one click is an app that will eventually delete the wrong one. Finder
+    /// already does this well, with an undo.
+    private func revealCharacterFolder() {
+        let live2d = Live2DView.assets.appendingPathComponent("model", isDirectory: true)
+        let kits = AppInfo.supportDir.appendingPathComponent("Sidekicks", isDirectory: true)
+        let target = FileManager.default.fileExists(atPath: live2d.path) ? live2d : kits
+        NSWorkspace.shared.activateFileViewerSelecting([target])
     }
 
     /// Bring in a character from a folder or an archive.
