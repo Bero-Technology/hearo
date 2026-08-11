@@ -1,16 +1,16 @@
 import AppKit
 import SwiftUI
 
-/// A window for choosing a character by looking at it.
+/// A window for choosing a character by looking at all of them.
 ///
-/// The setting was a dropdown of names. Names are exactly the wrong affordance here: "Natori" and
-/// "Rice" tell you nothing about which one you want on your desk, and the only way to find out was
-/// to pick one, close the window, dictate, and look. Six times.
+/// The setting was a dropdown of names, which is exactly the wrong affordance: "Natori" and "Rice"
+/// tell you nothing about which one you want on your desk, and the only way to find out was to pick
+/// one, close the window, dictate, and look. Then repeat.
 ///
-/// One live preview rather than a grid of thumbnails, deliberately. A Live2D character is a running
-/// WebGL context; seven of them side by side is seven contexts to keep alive for a window that is
-/// open for twenty seconds. And a still thumbnail would misrepresent the thing being chosen —
-/// whether a character is *pleasant to have around* is a question about how it moves.
+/// A grid, but not a grid of live models. Each Live2D character is a running WebGL context and
+/// seven of them at once is a lot of machinery for a window open twenty seconds — so the cells show
+/// a still, rendered once by the real renderer and kept, and the *selected* cell runs live. Motion
+/// is part of the choice, but only for the one you are currently considering.
 @MainActor
 final class CharacterPicker: NSObject, NSWindowDelegate {
     static let shared = CharacterPicker()
@@ -20,14 +20,15 @@ final class CharacterPicker: NSObject, NSWindowDelegate {
     private override init() { super.init() }
 
     func show() {
+        Live2DThumbnails.shared.ensure(Live2DView.installedModels())
         if let window {
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return
         }
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 700, height: 460),
-            styleMask: [.titled, .closable, .miniaturizable],
+            contentRect: NSRect(x: 0, y: 0, width: 760, height: 560),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
         )
@@ -42,8 +43,8 @@ final class CharacterPicker: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
-        // Dropped rather than hidden: the preview holds a WebGL context, and a picker nobody has
-        // open should not still be rendering a character into an off-screen buffer.
+        // Dropped rather than hidden: the selected cell holds a WebGL context, and a picker nobody
+        // has open should not still be rendering a character into an off-screen buffer.
         window = nil
     }
 }
@@ -51,102 +52,108 @@ final class CharacterPicker: NSObject, NSWindowDelegate {
 private struct CharacterPickerView: View {
     @ObservedObject private var store = ConfigStore.shared
     @ObservedObject private var installed = SidekickStore.shared
-    @State private var previewing: String = ConfigStore.shared.config.sidekick
+    @ObservedObject private var thumbs = Live2DThumbnails.shared
+
+    private let cell = CGSize(width: 148, height: 190)
 
     var body: some View {
-        HStack(spacing: 0) {
-            list
-            Divider()
-            preview
-        }
-        .frame(minWidth: 700, minHeight: 460)
-    }
-
-    private var entries: [CharacterCatalog.Entry] { CharacterCatalog.all() }
-
-    private var list: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(spacing: 0) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 2) {
-                    ForEach(entries) { entry in
-                        row(entry)
+                LazyVGrid(
+                    columns: [GridItem(.adaptive(minimum: cell.width), spacing: 14)],
+                    spacing: 14
+                ) {
+                    ForEach(CharacterCatalog.all()) { entry in
+                        cellView(entry)
                     }
                 }
-                .padding(8)
+                .padding(16)
             }
             Divider()
-            if !Live2DView.isAvailable {
-                // Said here rather than left as an empty list. "There are no Live2D characters" and
-                // "you have not downloaded them yet" look identical from the outside.
-                Text("跑一次 ./Tools/fetch-live2d.sh 可以装上 Live2D 角色")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .padding(10)
-            }
+            footer
         }
-        .frame(width: 230)
+        .frame(minWidth: 520, minHeight: 420)
     }
 
-    private func row(_ entry: CharacterCatalog.Entry) -> some View {
-        let isPreviewing = entry.id == previewing
-        let isChosen = entry.id == store.config.sidekick
+    private var footer: some View {
+        HStack(spacing: 8) {
+            Text(Live2DView.isAvailable
+                 ? "点一下就换。选中的那个是活的，其余是它自己渲染出来的静图。"
+                 : "跑一次 ./Tools/fetch-live2d.sh 可以装上 Live2D 角色。")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+            Spacer()
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+    }
+
+    private func cellView(_ entry: CharacterCatalog.Entry) -> some View {
+        let chosen = entry.id == store.config.sidekick
         return Button {
-            previewing = entry.id
+            store.config.sidekick = entry.id
         } label: {
-            HStack(spacing: 6) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(entry.name).font(.system(size: 13))
+            VStack(spacing: 6) {
+                ZStack {
+                    // Dark, because that is what the character sits on in the HUD. A white swatch
+                    // flatters light art and hides the edges of dark art — the wrong way round for
+                    // a decision being made here.
+                    RoundedRectangle(cornerRadius: 8)
+                        .fill(Color(red: 0.13, green: 0.13, blue: 0.15))
+                    portrait(entry, live: chosen)
+                        .padding(6)
+                }
+                .frame(height: cell.height - 46)
+                .overlay(alignment: .topTrailing) {
+                    if chosen {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(.white, .tint)
+                            .padding(6)
+                    }
+                }
+
+                VStack(spacing: 1) {
+                    Text(entry.name).font(.system(size: 12, weight: .medium))
                     Text(entry.kind).font(.system(size: 10)).foregroundStyle(.secondary)
                 }
-                Spacer()
-                if isChosen {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(.tint)
-                        .help("正在使用")
-                }
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(6)
             .background(
-                RoundedRectangle(cornerRadius: 6)
-                    .fill(isPreviewing ? Color.primary.opacity(0.09) : .clear)
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(chosen ? Color.accentColor.opacity(0.16) : .clear)
             )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
 
-    private var preview: some View {
-        VStack(spacing: 12) {
-            // A dark backdrop, because that is what the character sits on in the HUD. A white one
-            // flatters light art and hides the edges on dark art, which is the wrong way round for
-            // a decision being made here.
-            ZStack {
-                RoundedRectangle(cornerRadius: 10)
-                    .fill(Color(red: 0.13, green: 0.13, blue: 0.15))
+    @ViewBuilder
+    private func portrait(_ entry: CharacterCatalog.Entry, live: Bool) -> some View {
+        if let model = Builtin.live2dModel(of: entry.id) {
+            if live {
+                // One live context, and only for the character currently under consideration.
                 TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
-                    CharacterView(
-                        id: previewing,
-                        levels: Self.levels(at: context.date),
-                        height: 300, width: 240, cropped: false
-                    )
-                    .id(previewing)
+                    CharacterView(id: entry.id, levels: Self.levels(at: context.date),
+                                  height: 160, width: 120, cropped: false)
+                }
+            } else if let image = thumbs.image(for: model) {
+                Image(nsImage: image).resizable().aspectRatio(contentMode: .fit)
+            } else {
+                // Still being rendered. Saying so beats an empty square, which reads as a character
+                // that failed to load rather than one that has not been drawn yet.
+                VStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text("正在生成").font(.system(size: 10)).foregroundStyle(.secondary)
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            HStack {
-                Text(previewing == store.config.sidekick ? "正在使用这个" : " ")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Button("用这个") { store.config.sidekick = previewing }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(previewing == store.config.sidekick)
+        } else {
+            // Everything else is cheap enough to run live in every cell — a `Canvas` cat costs
+            // nothing next to a WebGL context.
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
+                CharacterView(id: entry.id, levels: Self.levels(at: context.date),
+                              height: 130, width: 120, cropped: false)
             }
         }
-        .padding(14)
     }
 
     /// The same synthetic sentence the HUD preview uses: syllables inside an arc, then silence.
@@ -155,8 +162,7 @@ private struct CharacterPickerView: View {
     private static func levels(at date: Date) -> [CGFloat] {
         let now = date.timeIntervalSinceReferenceDate
         return (0..<Design.barCount).map { index in
-            let age = Double(Design.barCount - 1 - index) * 0.05
-            return sample(at: now - age)
+            sample(at: now - Double(Design.barCount - 1 - index) * 0.05)
         }
     }
 

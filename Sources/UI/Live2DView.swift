@@ -116,6 +116,11 @@ struct Live2DView: NSViewRepresentable {
     /// The scheme the page is served under. Anything but file://, which is the point.
     static let scheme = "hearolive2d"
 
+    /// Shared with the thumbnail renderer, which loads the same page from the same two roots.
+    static func fileServer() -> WKURLSchemeHandler {
+        FileServer(roots: [page, assets].compactMap { $0 })
+    }
+
     func makeCoordinator() -> Bridge {
         let bridge = Bridge()
         bridge.onFigureBox = onFigureBox
@@ -153,9 +158,7 @@ struct Live2DView: NSViewRepresentable {
         // `allowFileAccessFromFileURLs` through KVC on a private preference; that turns off a
         // security boundary process-wide to fix one fetch. A scheme handler is the supported answer:
         // same directory, ordinary origin rules, no switch thrown.
-        config.setURLSchemeHandler(
-            FileServer(roots: [Self.page, Self.assets].compactMap { $0 }), forURLScheme: Self.scheme
-        )
+        config.setURLSchemeHandler(Self.fileServer(), forURLScheme: Self.scheme)
         // Injected before the page's own scripts so nothing that fails at load time is missed.
         config.userContentController.addUserScript(WKUserScript(
             source: """
