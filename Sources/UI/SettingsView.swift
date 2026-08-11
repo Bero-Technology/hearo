@@ -246,11 +246,11 @@ struct SettingsView: View {
                         )) {
                             Text("Opus 5").tag("claude-opus-5")
                             Text("Sonnet 5").tag("claude-sonnet-5")
-                            Text("Haiku 4.5").tag("claude-haiku-4-5")
+                            Text("Haiku 4.5").tag("claude-haiku-4-5-20251001")
                         }
                         .pickerStyle(.segmented)
                         .frame(maxWidth: 280)
-                        caption("越往右越快越便宜。")
+                        caption("越往右越快越便宜。默认最右：整理只有 3.5 秒，超了就原样插入。")
                     }
                     caption("「我需要两个，啊不对，其实一个就够了」→「我需要一个」。松手后多一次网络往返，而且这段文字会发给 Anthropic —— 所以默认关。出任何问题都会原样插入未整理的转写。")
                 }

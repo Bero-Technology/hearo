@@ -278,7 +278,14 @@ struct AppConfig: Codable, Equatable {
     var sidekick = ""
 
     var polish = false
-    var polishModel = "claude-opus-5"
+    /// The cheapest and fastest, on purpose. Polishing has a 3.5s budget before the transcript is
+    /// inserted unpolished, and it is a mechanical rewrite — dropping 呃, keeping the half of a
+    /// self-correction you settled on — not a task that gets better with a bigger model. The
+    /// default used to be Opus 5, which is the combination where the feature looks broken rather
+    /// than slow: it runs out of budget, the raw transcript goes in, and nothing says why.
+    /// The dated id rather than `claude-haiku-4-5`, because that is the identifier Anthropic
+    /// documents and a model id that does not resolve fails the same silent way.
+    var polishModel = "claude-haiku-4-5-20251001"
     /// Below this, a transcript is too short to contain a false start and too easy to "helpfully"
     /// expand into a sentence.
     var polishMinChars = 12
@@ -315,6 +322,10 @@ struct AppConfig: Codable, Equatable {
         sidekick = try c.decodeIfPresent(String.self, forKey: .sidekick) ?? d.sidekick
         polish = try c.decodeIfPresent(Bool.self, forKey: .polish) ?? d.polish
         polishModel = try c.decodeIfPresent(String.self, forKey: .polishModel) ?? d.polishModel
+        // An earlier build wrote the undated alias. Left alone it is not just a different string:
+        // it matches no entry in the picker, so the segmented control comes up with nothing
+        // selected and the setting looks lost.
+        if polishModel == "claude-haiku-4-5" { polishModel = d.polishModel }
         polishMinChars = try c.decodeIfPresent(Int.self, forKey: .polishMinChars) ?? d.polishMinChars
     }
 }
