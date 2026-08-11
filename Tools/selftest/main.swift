@@ -221,6 +221,52 @@ check("a drop before anything was confirmed carries nothing",
       SonioxClient.carryOver(carried: "", final: "", partial: "半个字"),
       "")
 
+print("sidekick format")
+
+// A kit written against a different version of the format must still load. Somebody else's file
+// failing to parse over one unfamiliar field is the worst possible first experience of a workshop.
+let futureKit = #"""
+{"schema": 7, "name": "小铃", "author": "someone", "layers": [
+  {"file": "hair.png", "role": "hair", "motion": "sway", "stiffness": 120},
+  {"file": "head.png", "role": "head", "motion": "bob"},
+  {"file": "wings.png", "role": "aura", "motion": "orbit", "amount": 3}
+], "mood": "cheerful"}
+"""#
+check("a newer kit still loads",
+      {
+          guard let m = try? JSONDecoder().decode(
+            Sidekick.Manifest.self, from: Data(futureKit.utf8)) else { return "threw" }
+          return "\(m.name)/\(m.layers.count)"
+      }(),
+      "小铃/3")
+
+// An unknown role or motion becomes an inert layer — the character still draws, it just moves less.
+check("unknown role and motion degrade rather than fail",
+      {
+          guard let m = try? JSONDecoder().decode(
+            Sidekick.Manifest.self, from: Data(futureKit.utf8)),
+                let wings = m.layers.last else { return "threw" }
+          return "\(wings.role.rawValue)/\(wings.motion.rawValue)/\(wings.amount)"
+      }(),
+      "decoration/none/3.0")
+
+check("defaults fill in for a minimal manifest",
+      {
+          let minimal = #"{"name": "一张图", "layers": [{"file": "art.png"}]}"#
+          guard let m = try? JSONDecoder().decode(
+            Sidekick.Manifest.self, from: Data(minimal.utf8)) else { return "threw" }
+          return "\(m.schema)/\(m.scale)/\(m.liveliness)/\(m.layers[0].role.rawValue)"
+      }(),
+      "1/1.0/1.0/decoration")
+
+check("the one-PNG floor produces a usable kit",
+      {
+          let kit = Sidekick.singleImage(
+            named: "猫", file: "cat.png", directory: URL(fileURLWithPath: "/tmp/猫"))
+          return "\(kit.manifest.name)/\(kit.manifest.layers.count)/\(kit.id)"
+      }(),
+      "猫/1/猫")
+
 print("secrets never become terms")
 
 // Everything the extractor accepts is sent to Soniox as context.terms. These are the exact
@@ -346,5 +392,174 @@ check("still standing the next working day", stale(1), "fresh")
 check("still standing after a week", stale(7), "fresh")
 check("retested after a fortnight", stale(14), "stale")
 check("retested well after", stale(30), "stale")
+
+print("shimeji import")
+
+// Shimeji art is a full-length figure adrift in a large transparent canvas, and every set puts it
+// somewhere different. The framing has to come from where the pixels are, not from a constant.
+func fmt(_ v: [Double]?) -> String {
+    guard let v else { return "nil" }
+    return v.map { String(format: "%.3f", $0) }.joined(separator: ",")
+}
+// A figure filling a 100x100 image exactly: keep the top 62%, pad the sides by 8% but clamp to
+// the image.
+check("a figure filling the canvas",
+      fmt(ShimejiImport.cropRect(around: CGRect(x: 0, y: 0, width: 100, height: 100),
+                                 imageWidth: 100, imageHeight: 100)),
+      "0.000,0.000,1.000,0.620")
+// Off-centre and small — the case a fixed guess always gets wrong.
+check("a small off-centre figure",
+      fmt(ShimejiImport.cropRect(around: CGRect(x: 40, y: 20, width: 20, height: 60),
+                                 imageWidth: 100, imageHeight: 100)),
+      "0.384,0.200,0.232,0.372")
+// Degenerate input must not produce a crop that divides by zero downstream.
+check("an empty box has no crop",
+      fmt(ShimejiImport.cropRect(around: .zero, imageWidth: 100, imageHeight: 100)), "nil")
+
+print("desktop pet behaviour")
+
+// A fixed sequence of rolls must produce a fixed pet. Randomness is injected precisely so that
+// "gravity works" is a claim a test can make rather than something you decide by watching.
+let world = CGRect(x: 0, y: 100, width: 1000, height: 800)
+func rolls(_ values: [Double]) -> () -> Double {
+    var i = 0
+    return { defer { i += 1 }; return values[i % values.count] }
+}
+
+// Falls from mid-air, lands exactly on the floor, and stops.
+var pet = PetBehavior(position: CGPoint(x: 500, y: 600))
+pet.startFalling()
+for _ in 0..<600 { pet.advance(dt: 1.0 / 60, in: world, roll: rolls([0.5])) }
+check("lands on the floor", String(format: "%.1f", pet.position.y), "100.0")
+check("stops falling once landed", pet.fallSpeed == 0 ? "stopped" : "still falling", "stopped")
+
+// A big dt — the machine slept — must not teleport it through the floor.
+var slept = PetBehavior(position: CGPoint(x: 500, y: 300))
+slept.startFalling()
+slept.advance(dt: 3600, in: world, roll: rolls([0.5]))
+check("a slept-through frame does not fall out of the world",
+      slept.position.y >= world.minY ? "inside" : "escaped", "inside")
+
+// Walking into the right wall turns it around instead of piling it up there.
+var walker = PetBehavior(position: CGPoint(x: 995, y: 100))
+walker.action = .walking(dx: 1)
+walker.timeLeft = 100
+// Real frames, not one big step: advance() clamps dt to 50ms so a slept-through frame cannot
+// teleport the pet, which means a single large dt moves it barely at all. The first version of this
+// test passed dt: 0.5, watched it travel 2pt, and concluded the turn was broken.
+for _ in 0..<20 { walker.advance(dt: 1.0 / 60, in: world, roll: rolls([0.5])) }
+check("turns at the right wall", walker.action == .walking(dx: -1) ? "turned" : "stuck", "turned")
+check("stays inside the right wall", walker.position.x <= world.maxX ? "inside" : "outside", "inside")
+
+// Held by the mouse: gravity waits.
+var held = PetBehavior(position: CGPoint(x: 500, y: 600))
+held.startFalling()
+held.isHeld = true
+held.advance(dt: 1.0, in: world, roll: rolls([0.5]))
+check("gravity waits while held", String(format: "%.0f", held.position.y), "600")
+
+// Facing is remembered when it stops, rather than snapping back to the right.
+var turner = PetBehavior(position: CGPoint(x: 500, y: 100))
+turner.action = .standing
+check("standing keeps the direction it was facing", String(turner.facing(previous: -1)), "-1.0")
+
+print("pet performance")
+
+func runPlay(_ perf: inout PetPerformance, seconds: Double) {
+    let step = 1.0 / 60
+    var elapsed = 0.0
+    while elapsed < seconds { perf.advance(dt: step); elapsed += step }
+}
+
+// The whole play, in the three states a person would name. There are only three beats now: the
+// letter it used to set down on the way out was one beat too many — everything after the thing you
+// were waiting for is something still happening when you have already moved on.
+var play = PetPerformance()
+check("nothing is happening", String(describing: play.stage), "idle")
+check("buried when idle", String(format: "%.2f", play.rise), "0.00")
+
+play.cue(.begin)
+check("pressing the key starts recording", String(describing: play.stage), "recording")
+runPlay(&play, seconds: PetPerformance.emergeTime + 0.1)
+check("fully out from under the bar once it has climbed", String(format: "%.2f", play.rise), "1.00")
+check("still recording while you talk", String(describing: play.stage), "recording")
+
+play.cue(.end)
+check("stopping sends it away", String(describing: play.stage), "finished")
+runPlay(&play, seconds: PetPerformance.leaveTime + 0.2)
+check("then it is gone again", String(describing: play.stage), "idle")
+
+// Resting in view: no climbing out, because it never went under.
+var resident = PetPerformance()
+resident.restsInView = true
+check("a resident pet is visible while idle", resident.isVisible ? "visible" : "hidden", "visible")
+resident.cue(.begin)
+check("and does not duck under the bar to re-emerge", String(format: "%.2f", resident.rise), "1.00")
+
+// A cue while nothing is on screen must not start an exit from nowhere.
+var quiet = PetPerformance()
+quiet.cue(.end)
+check("ending a play that never began does nothing", String(describing: quiet.stage), "idle")
+
+// A slept-through frame must not fast-forward the play past its own beat.
+var stalled = PetPerformance()
+stalled.cue(.begin)
+stalled.advance(dt: 3600)
+check("one huge frame does not skip ahead", String(describing: stalled.stage), "recording")
+
+print("live2d catalogue")
+
+// A parser for somebody else's published file is exactly the thing that breaks quietly when they
+// reformat it, so the shape it expects is pinned here against a captured sample.
+let catalogueSample = """
+    const fileDataArray = {
+        // ハル
+        haru: {
+            models: [
+                { lang: "ja", url: "haru/haru_ja.zip" },
+            ]
+        },
+        // 桃瀬ひより
+        hiyori: {
+            models: [
+                { lang: "ja", url: "hiyori/hiyori_ja.zip" },
+                { lang: "en", url: "hiyori/hiyori_en.zip" },
+            ]
+        },
+    };
+"""
+let catalogue = Live2DCatalog.parse(catalogueSample)
+check("both entries are found", String(catalogue.count), "2")
+check("sorted by id", catalogue.map(\.id).joined(separator: ","), "haru,hiyori")
+// English where there is one — the difference is the bundled documentation, not the model.
+check("prefers the English archive",
+      catalogue.first { $0.id == "hiyori" }?.url.lastPathComponent ?? "nil", "hiyori_en.zip")
+check("falls back to Japanese",
+      catalogue.first { $0.id == "haru" }?.url.lastPathComponent ?? "nil", "haru_ja.zip")
+check("built against their CDN",
+      catalogue.first?.url.absoluteString.hasPrefix("https://cubism.live2d.com/sample-data/bin/") == true
+        ? "yes" : "no", "yes")
+// Garbage in must not produce half-formed entries.
+check("nonsense yields nothing", String(Live2DCatalog.parse("not javascript at all").count), "0")
+// A name a person would read, not the raw key.
+check("titles are readable",
+      Live2DCatalog.Entry(id: "koharu_haruto", url: URL(string: "https://x/y.zip")!).title,
+      "Koharu Haruto")
+
+// The two lists do not share names, and a wrong picture is worse than none: it makes a claim about
+// what you are about to download. "Longest match" hands haru the greeter's portrait, so the rule is
+// closest length, exact first.
+let art: [String: URL] = [
+    "haru": URL(string: "https://x/haru.jpg")!,
+    "haru-greeter": URL(string: "https://x/greeter.jpg")!,
+    "momose-hiyori": URL(string: "https://x/hiyori.jpg")!,
+    "niziiro-mao": URL(string: "https://x/mao.jpg")!,
+]
+check("exact name wins", Live2DCatalog.match("haru", in: art)?.lastPathComponent ?? "nil", "haru.jpg")
+check("the greeter keeps its own", Live2DCatalog.match("haru_greeter", in: art)?.lastPathComponent ?? "nil", "greeter.jpg")
+check("a longer page slug still matches", Live2DCatalog.match("hiyori", in: art)?.lastPathComponent ?? "nil", "hiyori.jpg")
+check("underscores and hyphens are the same thing",
+      Live2DCatalog.match("mao", in: art)?.lastPathComponent ?? "nil", "mao.jpg")
+check("no match means no picture", Live2DCatalog.match("zundamon", in: art)?.lastPathComponent ?? "nil", "nil")
 
 exit(failures == 0 ? 0 : 1)

@@ -5,6 +5,70 @@ import SwiftUI
 
 struct SettingsView: View {
     @ObservedObject private var store = ConfigStore.shared
+    @ObservedObject private var installed = SidekickStore.shared
+    @ObservedObject private var palette = PaletteStore.shared
+
+    private var waveformCaption: String {
+        switch store.config.waveformTint {
+        case .auto:
+            return "从角色的画里取色。没有鲜艳颜色的角色（白猫、黑猫）会得到它自己的灰阶。"
+        case .custom:
+            return "两个颜色之间是渐变。"
+        case .classic:
+            return "App 原本的琥珀到珊瑚。"
+        }
+    }
+
+    /// Writes back as hex, because that is what the config file holds — a Color is not something
+    /// that survives a round trip through JSON.
+    private func customBinding(_ index: Int) -> Binding<Color> {
+        Binding(
+            get: {
+                PaletteStore.pair(from: store.config.waveformColors)
+                    .map { index == 0 ? $0.0 : $0.1 } ?? (index == 0 ? Design.warm : Design.hot)
+            },
+            set: { picked in
+                var colors = store.config.waveformColors
+                if colors.count != 2 { colors = [PaletteStore.hex(Design.warm), PaletteStore.hex(Design.hot)] }
+                colors[index] = PaletteStore.hex(picked)
+                store.config.waveformColors = colors
+                PaletteStore.shared.refresh()
+            }
+        )
+    }
+
+    /// The picture the picker already rendered. Nothing is drawn when the chosen character is not
+    /// installed — which is also the state the toggle above is about, so an empty square here is
+    /// telling the truth rather than failing.
+    @ViewBuilder private var currentCharacterThumbnail: some View {
+        let id = store.config.sidekick
+        ZStack {
+            RoundedRectangle(cornerRadius: 5)
+                .fill(Color(red: 0.13, green: 0.13, blue: 0.15))
+            if let model = Builtin.live2dModel(of: id),
+               let image = Live2DThumbnails.shared.image(for: model) {
+                Image(nsImage: image).resizable().aspectRatio(contentMode: .fit).padding(2)
+            } else if CharacterView.exists(id) {
+                CharacterView(id: id, levels: [], height: 40, width: 34, cropped: false)
+            } else {
+                Image(systemName: "person.crop.square")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: 38, height: 46)
+    }
+
+    /// A name rather than an id: `live2d:Hiyori` is what the file says, not what a person calls it.
+    private var currentCharacterName: String {
+        let id = store.config.sidekick
+        guard let entry = CharacterCatalog.all().first(where: { $0.id == id }) else {
+            // No character installed, or the chosen one has been deleted. Saying so beats naming
+            // something that is not there.
+            return id.isEmpty ? "还没有角色" : "「\(id)」找不到了"
+        }
+        return "\(entry.name)（\(entry.kind)）"
+    }
     @State private var keyCheck: WelcomeView.KeyCheck = .idle
     @State private var trusted = TextInjector.isTrusted
     @State private var micGranted = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
@@ -225,6 +289,93 @@ struct SettingsView: View {
                     .labelsHidden()
                     .frame(maxWidth: 260)
                     caption("插入结果那条提示三档都会显示。")
+                }
+
+                section("听写时显示什么") {
+                    Picker("", selection: Binding(
+                        get: { store.config.pillStyle },
+                        set: { store.config.pillStyle = $0 }
+                    )) {
+                        ForEach(PillStyle.allCases, id: \.self) { style in
+                            Text(style.label).tag(style)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(maxWidth: 200)
+
+                    caption(store.config.pillStyle == .avatar
+                        ? "角色代替波形，跟着你的声音动。"
+                        : "默认只有波形，不用装任何东西。")
+                }
+
+                section("角色") {
+                    // The toggle first, then who it is, then the way to change them — the order
+                    // someone actually thinks in. It used to be the other way round, with the switch
+                    // that decides whether any of this appears sitting underneath the thing it
+                    // decides about.
+                    Toggle("听写时召唤桌面角色", isOn: Binding(
+                        get: { store.config.showPet },
+                        set: {
+                            store.config.showPet = $0
+                            if !$0 { PetController.shared.stop() }
+                        }
+                    ))
+
+                    HStack(spacing: 10) {
+                        // The character, not the word for it. Everywhere else in this app learned
+                        // the same lesson — a name is not a description, and "Wanko" tells you
+                        // nothing about the dog in the bowl.
+                        currentCharacterThumbnail
+                        Text(currentCharacterName)
+                            .font(.system(size: 13, weight: .medium))
+                        Button("挑一个…") { CharacterPicker.shared.show() }
+                    }
+
+                    caption(Live2DView.isAvailable
+                        ? "按下热键时它从浮窗后面爬出来，跟着你的声音动，说完自己走掉。浮窗的角色模式和桌宠共用这个选择。"
+                        : "跑一次 ./Tools/fetch-live2d.sh 可以装上 Live2D 角色。")
+
+                    // Under the character, because that is what it is about: the bar wears the
+                    // character's colours unless you say otherwise.
+                    Divider().padding(.vertical, 4)
+                    Text("波形颜色").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+
+                    Picker("", selection: Binding(
+                        get: { store.config.waveformTint },
+                        set: { tint in
+                            store.config.waveformTint = tint
+                            // Seeded from whatever is on screen right now, so switching to 自己调
+                            // starts from what you were looking at instead of from black.
+                            if tint == .custom, store.config.waveformColors.count != 2 {
+                                let now = PaletteStore.shared.accent
+                                store.config.waveformColors = [
+                                    PaletteStore.hex(now?.0 ?? Design.warm),
+                                    PaletteStore.hex(now?.1 ?? Design.hot),
+                                ]
+                            }
+                            PaletteStore.shared.refresh()
+                        }
+                    )) {
+                        ForEach(WaveformTint.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(maxWidth: 260)
+
+                    HStack(spacing: 10) {
+                        if store.config.waveformTint == .custom {
+                            ColorPicker("", selection: customBinding(0)).labelsHidden()
+                            ColorPicker("", selection: customBinding(1)).labelsHidden()
+                        }
+                        // The bar itself, at the size it appears in the HUD. A pair of swatches
+                        // shows two colours; the thing being chosen is the ramp between them.
+                        RoundedRectangle(cornerRadius: 3)
+                            .fill(palette.gradient)
+                            .frame(width: 160, height: 10)
+                    }
+
+                    caption(waveformCaption)
                 }
 
                 section("行为") {

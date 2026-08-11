@@ -159,6 +159,112 @@ Soniox 的 context 上限 8000 token，词汇表在 400 条处截断。
 **扫你自己的文件。** 指一个仓库或笔记文件夹，把反复出现的标识符和专有名词捞出来；
 也可以扫你自己的听写历史。结果进待办队列，一键全加。
 
+## 桌面角色
+
+听写的时候可以让一个角色从浮窗后面爬出来，跟着你的声音动，说完自己走掉。默认关着——一个
+没被要求就出现在别人桌面上的角色是个惊吓。**菜单栏 → 桌面角色** 打开。
+
+三拍，没有第四拍：出来、活着、走掉。曾经还有一拍是它临走放下一封信（信就是刚落进输入框的
+那段字），想法不错，但多了一拍——你等的事情已经发生之后，屏幕上还有东西在演。
+
+角色有两种，走同一套 id：
+
+| 种类 | 是什么 | 口型 |
+|---|---|---|
+| **Live2D** | Cubism 模型，参数驱动的网格 | 有，连续跟着声音 |
+| 角色包 `.hearokit` | 分层 PNG + 一个 manifest | 有，按帧切换 |
+
+没有「内置角色」。曾经有两个用 `Canvas` 图形拼的猫和女孩，它们是错的东西：一个 HUD 角色
+整天挨着真正的画作站着，程序员拼出来的图形每一次都输掉这个对比。一个没有角色的格式，好过
+一个有难看角色的格式——空状态会把人送去装角色，难看的那个只会让人以为产品就长这样。
+
+### 装角色
+
+```bash
+./Tools/fetch-live2d.sh
+```
+
+下官方 SDK，取出 Cubism Core 和七个示例角色，再取 PIXI 和 pixi-live2d-display（都是
+MIT），装进 `~/Library/Application Support/Hearo/Live2D/`。**仓库里一个字节都没有**：
+Cubism Core 是专有的，角色是 Live2D 的画。
+
+装完之后还有两条路，都在挑选窗口（菜单栏 → 挑一个角色…）底部：
+
+- **从 Live2D 下载…** —— 官方免费角色的完整列表，带他们自己的预览图，点一下下载装好。清单
+  是现取的：Live2D 的 `sample-data/js/download.js` 就是一张 id → 压缩包的表，读他们自己
+  发布的表不是猜地址，他们改了我们也跟着对。
+- **从文件导入…** —— 文件夹或压缩包。nizima 买的、朋友给的、自己做的都走这里。
+
+一个压缩包里可能有好几个角色（Tororo 和 Hijiki 两只猫就在同一个包里），全部装，不是只取
+第一个。
+
+### 许可
+
+个人和年营收 1000 万日元以下的企业免费使用官方素材，而且发布协议只在你**发布**的时候才
+触发。本地开发和自用，一条都不碰。
+
+我们不内置任何别人的角色——那些许可不是我们说了算的。
+
+### Cubism 2 的老模型
+
+网上流传的免费 Live2D 模型很多是 Cubism 2（`x.moc` + `x.model.json`）。导入器和渲染器都
+认，**但运行时不由这个项目下载**：`live2d.min.js` 是 Live2D 的 Cubism 2 core，他们从
+2019-09-04 起不再提供，今天网上每一份都是第三方镜像里的专有代码。把它拉到别人机器上不是
+这个项目该替他们做的决定。
+
+你自己弄到的话，放进 `~/Library/Application Support/Hearo/Live2D/lib/live2d.min.js`，
+老模型就能用了。没有它的时候，老模型会说清楚缺什么，而不是空着。
+
+选运行时的逻辑值得一提，因为直觉是错的：pixi-live2d-display 的「两代通吃」构建**没有
+Cubism 2 core 就完全启动不了**，连现代模型都加载不了。所以页面按现场决定用哪个构建，而且
+会检查那个 core 真的带着它该有的符号——一个残缺的文件否则会连累所有本来正常的角色。
+
+### 波形的颜色
+
+浮窗的波形穿当前角色的颜色，这样两者读起来是一个东西，而不是一个 App 的强调色恰好站在别人
+的画旁边。**设置 → 角色 → 波形颜色**，三种：
+
+| | |
+|---|---|
+| **跟着角色** | 从角色的图里采 |
+| **自己调** | 两个颜色，中间是渐变 |
+| **默认** | App 原本的琥珀到珊瑚 |
+
+三种而不是两种：只有一个「自动」开关的话，回到琥珀色的唯一办法就是去挑一个恰好是琥珀色的
+角色——那不是一个选择，那是一个巧合。
+
+### 取色是本地算的，没有服务端
+
+```swift
+CharacterPalette.prepareAll()
+```
+
+```bash
+./build/Hearo.app/Contents/MacOS/Hearo --palette
+```
+
+跑一次把缺的补上，再跑一次什么都不做。**这正是分发时需要的形状**——仓库里放五个角色，别人
+自己又下了五个，那五个在他们本地算自己的颜色，不需要谁预先算好，也不需要一个服务。加一个
+新角色约一秒，之后永远读缓存。
+
+只有鲜艳的颜色算数。一张画里最常见的颜色几乎都是某种米色或灰色，用它做出来的渐变是一团
+污渍。饱和度门槛 0.22 是量出来的：0.30 时穿深色西装的角色什么都采不到、整个退回默认色；
+0.22 时她给出发色的紫配衣领的蓝；再往下答案基本不再变化。
+
+一个色相都没有的角色——白猫、黑猫——拿到的是**它自己的灰阶**，不是 App 的琥珀：琥珀是这个
+App 的颜色，不是那只猫的。灰阶的下限抬得很高，因为它坐的胶囊接近全黑，而深色条压在深色条
+上不是配色选择，是一条看不见的波形。
+
+### 缩略图
+
+挑选窗口是一个网格，格子里是静图，**选中的那一格是活的**。一个 Live2D 角色是一个跑着的
+WebGL 上下文，七个并排就是七个，为一个开二十秒的窗口——而动起来是什么样只对你正在考虑的
+那一个才是决定的一部分。
+
+静图由真正的渲染器自己生成（页面加 `?snapshot=1` 渲一帧回传），存下来之前裁掉透明边距，
+并且按两倍尺寸渲染——离屏 WebView 没有窗口就没有 backing scale factor，会按 1x 出图，然后
+在 Retina 上被放大，那就是「为什么看起来糊」。
+
 ## 脚本化
 
 ```bash
@@ -208,18 +314,60 @@ Released 事件（按住说话靠的就是这个），而且零权限 —— 所
 **波形是滚动的移位寄存器，不是对称音量条。** 30 根细条，新采样从右边推进来，旧的渐隐 ——
 能看见刚说完那句话的形状。
 
+### 同一个问题只在一个地方回答
+
+角色这一轮里，同一族 bug 出现了三次：胶囊的基线被浮窗和桌宠各算了一遍，于是猫站在条上而
+不是条后面；「当前是谁」在订阅回调里回头去读 store，而 `@Published` 是在 willSet 时发布
+的，于是波形永远穿着上一个角色的颜色；「HUD 在哪块屏」浮窗问鼠标、桌宠问 `NSScreen.main`，
+而且一个每次算、一个只算一次，于是接上第二块屏角色就跑到别处去了。
+
+合并前又抓到第四次：「这模型是哪一代」桌宠会问，缩略图不问——它自己拼渲染页的地址，从不带
+`legacy`。于是一个 Cubism 2 角色在桌面上动得好好的，在挑选界面里是个空格子。
+
+四次的修法是同一句话：**让一个函数回答，其他人调它。** 同一个问题在两个地方各自回答，早晚
+会答出两个答案。
+
 ## 布局
 
 ```
 Sources/Core/    AppInfo · Config · SecretStore · Hotkey · AudioCapture
-                 SonioxClient · SonioxAuth · TextInjector · HistoryStore
+                 SonioxClient · SonioxAuth · TextInjector · InsertRoute · HistoryStore
                  DictationEngine（状态机）
                  —— 准确度：Vocabulary · VocabularyStore · Term · TermExtractor
                               ScreenContext（读窗口）· EditWatcher（学修改）· Seeder（扫文件）
+                 —— 角色：Sidekick · SidekickStore · ShimejiImport · CharacterImport
+                          Live2DCatalog（读官方清单）· PetBehavior · PetPerformance
 Sources/UI/      Design（设计 token）· PillView · PillController · VocabularyView
                  WelcomeView（首次引导）· SettingsView · HistoryView · HotkeyRecorder
+                 —— 角色：CharacterView（谁来画）· CharacterPicker · CharacterPalette
+                          PaletteStore · Live2DView · Live2DThumbnails · Live2DStoreView
+                          PetController · SidekickView · SidekickMotion · SidekickPreview
+Resources/live2d/ pet.html —— 驱动 Cubism 模型的那一页，跟代码一起版本化
 Tools/           makeicon.swift（图标由代码生成）· selftest/
+                 setup-signing.sh（一条命令拿到固定签名）· fetch-live2d.sh
 ```
 
 数据都在 `~/Library/Application Support/Hearo/`：`config.json` + `history.jsonl`
-（一行一条 JSON，`grep` 直接能用）。不存音频。API key 不在里面。
+（一行一条 JSON，`grep` 直接能用）+ `palettes.json`（角色配色缓存）+ `Live2D/`（运行时和
+角色，由 `fetch-live2d.sh` 写入）+ `Sidekicks/`（角色包）。不存音频。API key 不在里面。
+
+## 命令行
+
+装好的 App 自己就是一组工具，主要是为了让每一样东西都能被单独看见、单独验证：
+
+```bash
+Hearo --version                # 也是 CI 的冒烟测试：强制加载所有链接的框架
+Hearo --preview [名字]          # 浮窗，合成的声音，不用麦克风也不用权限
+Hearo --pet [show]             # 桌宠；show 循环播放那段听写表演
+Hearo --pick                   # 角色挑选窗口
+Hearo --store                  # 官方角色下载列表
+Hearo --live2d <模型名>         # 单独渲染一个 Cubism 模型
+Hearo --palette                # 给缺的角色采色，然后打印整张表
+Hearo --import <路径>           # 从文件夹或压缩包装一个角色
+Hearo --download <id>          # 从 Live2D 官方清单下载一个
+Hearo --switch-test            # 在进程内轮换角色，验证切换真的生效
+```
+
+最后一个存在的理由值得写下来：验证「换角色」时我改了磁盘上的 `config.json`，而 App 用的是
+内存里那份、根本不读文件——那个测试报告了一条从没跑过的代码路径的成功。**用外部编辑文件来
+验证内部状态，是在验证一件没有发生的事。**

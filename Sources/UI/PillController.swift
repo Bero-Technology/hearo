@@ -19,7 +19,10 @@ final class PillController {
 
     private let panelSize = NSSize(
         width: 640 + Design.panelInset * 2,
-        height: Design.pillHeight + Design.panelInset * 2
+        // Tall enough for the character to stand above the capsule in avatar mode. The panel is
+        // invisible and ignores the mouse, so the extra room costs nothing — and because the pill
+        // is pinned to the bottom edge, growing the panel upward never moves it on screen.
+        height: Design.pillHeight * 4 + Design.panelInset * 2
     )
 
     /// `.fullScreenAuxiliary` is for auxiliary windows of *your own* full-screen window; riding
@@ -33,6 +36,32 @@ final class PillController {
     /// settings landed first is behaviour that works until the day it doesn't.
     private static let followsYouEverywhere: NSWindow.CollectionBehavior =
         [.canJoinAllSpaces, .ignoresCycle, .stationary]
+
+    /// Which screen the HUD belongs on right now.
+    ///
+    /// The screen the pointer is on — that is the one you are working on, which is not always the
+    /// one holding the frontmost window and is definitely not always `NSScreen.main`.
+    ///
+    /// Exposed because the desktop character has to land on the *same* one. It used to ask
+    /// `NSScreen.main` itself, and only once, when its window was created: two different questions
+    /// answered at two different times, which on a second display put the character on one screen
+    /// and the bar it climbs out from behind on another.
+    static func hudScreen() -> NSScreen? {
+        let mouse = NSEvent.mouseLocation
+        return NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) }
+            ?? NSScreen.main
+            ?? NSScreen.screens.first
+    }
+
+    /// Where the capsule's bottom edge sits on screen.
+    ///
+    /// Exposed because the desktop pet climbs out from behind this line, and the alternative is a
+    /// second copy of the arithmetic in another file. The first version did exactly that and put the
+    /// cat's feet on the capsule's *top* edge — so it grew upwards standing on the bar instead of
+    /// climbing out from under it, which is a different animation entirely.
+    static func capsuleBaseline(on screen: NSScreen) -> CGFloat {
+        screen.visibleFrame.minY + Design.panelBottomMargin - Design.panelInset
+    }
 
     private init() {}
 
@@ -70,6 +99,7 @@ final class PillController {
         let host = NSHostingView(rootView: PillContainer(engine: engine))
         host.frame = NSRect(origin: .zero, size: panelSize)
         panel.contentView = host
+
         self.panel = panel
     }
 
@@ -89,9 +119,11 @@ final class PillController {
         panel.collectionBehavior = Self.followsYouEverywhere
         panel.level = .screenSaver
         panel.orderFrontRegardless()
-        // Asked again once the window server has had time to composite. If the first reading says
-        // hidden and this one says visible, the first was simply early; if both say hidden, the
-        // pill really is not on screen and that is a different bug.
+        // Asked again once the window server has had time to composite. occlusionState lags: it
+        // reads "hidden" for a beat after ordering front even when the window is perfectly visible,
+        // so on its own it cannot tell "covered up" from "asked a moment too early". If the first
+        // reading says hidden and this one says visible, the first was simply early; if both say
+        // hidden, the pill really is not on screen and that is a different bug.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak panel] in
             guard let panel, panel.isVisible else { return }
             L("pill recheck: occlusion=\(panel.occlusionState.contains(.visible) ? "visible" : "hidden")")
@@ -100,10 +132,8 @@ final class PillController {
         // said anything. These are the four facts that separate "never asked to show" from
         // "asked, and the window server said no": whether we ran at all, where we put it, whether
         // AppKit thinks it is up, and whether anything can actually see it.
-        // occlusionState lags: it reads "hidden" for a beat after ordering front even when the
-        // window is perfectly visible, so on its own it cannot tell "covered up" from "asked a
-        // moment too early". The front app is what is missing — twice now the answer has hinged on
-        // which application was on screen, and twice the log could not say.
+        // The front app is the fifth. Twice now the answer has hinged on which application was on
+        // screen, and twice the log could not say.
         let front = NSWorkspace.shared.frontmostApplication?.localizedName ?? "?"
         L("pill show: frame=\(panel.frame) visible=\(panel.isVisible) occlusion=\(panel.occlusionState.contains(.visible) ? "visible" : "hidden") level=\(panel.level.rawValue) front=\(front)")
     }
@@ -119,17 +149,13 @@ final class PillController {
     /// Bottom-centre of whichever screen the pointer is on — that is the screen you are
     /// working on, which is not always the one holding the frontmost window.
     private func reposition(_ panel: NSPanel) {
-        let mouse = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) }
-            ?? NSScreen.main
-            ?? NSScreen.screens.first
-        guard let screen else { return }
+        guard let screen = Self.hudScreen() else { return }
         // Centred on the physical screen, not on visibleFrame: a side Dock shrinks the visible
         // area and would push the HUD visibly off-centre. Vertically we do respect
         // visibleFrame, so a bottom Dock pushes the pill up instead of hiding under it.
         let origin = NSPoint(
             x: screen.frame.midX - panelSize.width / 2,
-            y: screen.visibleFrame.minY + Design.panelBottomMargin - Design.panelInset
+            y: Self.capsuleBaseline(on: screen)
         )
         panel.setFrame(NSRect(origin: origin, size: panelSize), display: false)
     }
@@ -137,18 +163,48 @@ final class PillController {
 
 private struct PillContainer: View {
     @ObservedObject var engine: DictationEngine
+    /// Observed so flipping the mode takes effect on a pill that is already on screen.
+    @ObservedObject private var store = ConfigStore.shared
+    @ObservedObject private var installed = SidekickStore.shared
 
     var body: some View {
-        ZStack {
+        // Anchored by its left edge, not centred.
+        //
+        // The capsule grew symmetrically, so the moment it had something to say it expanded into
+        // whatever was beside it — which is now a character, and the two overlapped. Growing
+        // rightwards also happens to be the truer motion: the text arrives left to right, and a
+        // stable left edge is what lets anything be placed next to the pill at all.
+        ZStack(alignment: .bottomLeading) {
             if engine.phase != .idle {
-                PillView(engine: engine)
-                    .transition(.asymmetric(
-                        insertion: .scale(scale: 0.86, anchor: .bottom).combined(with: .opacity),
-                        removal: .scale(scale: 0.94, anchor: .bottom).combined(with: .opacity)
-                    ))
+                // The character and the capsule are two independent layers on purpose: the capsule
+                // keeps owning information (waveform, result), the character owns personality. It
+                // also means moving or resizing one never touches the other.
+                VStack(spacing: 5) {
+                    // Falls back to the waveform when the chosen character is not installed: the
+                    // capsule collapses in avatar mode, so a missing character would leave the HUD
+                    // showing nothing at all.
+                    if store.config.pillStyle == .avatar,
+                       CharacterView.exists(store.config.sidekick) { character }
+                    PillView(engine: engine)
+                }
+                .transition(.asymmetric(
+                    insertion: .scale(scale: 0.86, anchor: .bottom).combined(with: .opacity),
+                    removal: .scale(scale: 0.94, anchor: .bottom).combined(with: .opacity)
+                ))
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // At rest the capsule still sits exactly where it did — centred on the screen. What changed
+        // is which edge stays put as it grows.
+        .padding(.leading, (640 + Design.panelInset * 2) / 2 - Design.pillCollapsedWidth / 2)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
         .animation(Design.grow, value: engine.phase == .idle)
+    }
+
+    /// The chosen kit, or the built-in character. Falling back rather than showing nothing matters:
+    /// switching to 角色 has to produce a character on the spot, otherwise the mode reads as broken
+    /// until you have gone and found something to install — which is backwards.
+    private var character: some View {
+        CharacterView(id: store.config.sidekick, levels: engine.levels,
+                      height: Design.pillHeight * 2.2)
     }
 }

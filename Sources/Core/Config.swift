@@ -117,6 +117,67 @@ enum KeyNames {
 ///
 /// The finished message ("已插入", or the ⌘V fallback notice) is always shown regardless — that
 /// one is feedback the user has to act on, not decoration.
+/// What stands in for "I am listening": the bars, or a character that moves with your voice.
+///
+/// Deliberately a mode rather than a character stacked on top of the waveform. Both at once puts
+/// two readouts of the same signal side by side competing for the same glance, and the eye ends up
+/// watching neither — so picking one is the feature, not a limitation.
+/// Characters that ship in the app, addressed through the same `sidekick` field an installed kit
+/// uses. Reserved ids rather than a separate setting: "which character" stays one question with one
+/// answer, and a kit can never be shadowed by a built-in because installed kits are matched first.
+/// How a character is named in `config.sidekick`.
+///
+/// There are no drawn-in-code characters any more. Two shipped for a while — a cat and a girl built
+/// out of `Canvas` shapes — and they were the wrong kind of thing: a HUD character sits next to real
+/// artwork all day, and primitives assembled by a programmer lose that comparison every time. A
+/// format with no characters is better than a format with bad ones, because the empty state sends
+/// people to `fetch-live2d.sh` while the bad one just looks like the product.
+enum Builtin {
+    /// A Cubism model, by folder name: `live2d:Hiyori`. Prefixed so "which character" stays one
+    /// question with one answer, however the character happens to be drawn.
+    static let live2dPrefix = "live2d:"
+
+    static func live2dModel(of id: String) -> String? {
+        id.hasPrefix(live2dPrefix) ? String(id.dropFirst(live2dPrefix.count)) : nil
+    }
+}
+
+/// Where the waveform's colours come from.
+///
+/// Three, because there are genuinely three answers and collapsing them loses one: the character's
+/// own colours, colours you picked, and the ones the app shipped with. An "automatic" switch alone
+/// would mean the only way back to amber is to choose a character that happens to be amber.
+enum WaveformTint: String, Codable, CaseIterable {
+    /// Sampled from the character standing next to the bar.
+    case auto
+    /// Two colours you chose.
+    case custom
+    /// The app's own amber-to-coral, from before there were characters at all.
+    case classic
+
+    var label: String {
+        switch self {
+        case .auto: return "跟着角色"
+        case .custom: return "自己调"
+        case .classic: return "默认"
+        }
+    }
+}
+
+enum PillStyle: String, Codable, CaseIterable {
+    /// The default, and the one that needs nothing installed.
+    case wave
+    /// A character replaces the bars.
+    case avatar
+
+    var label: String {
+        switch self {
+        case .wave: return "波形"
+        case .avatar: return "角色"
+        }
+    }
+}
+
 enum PillDetail: String, Codable, CaseIterable {
     /// Waveform only. The pill stays exactly as wide as the bars.
     case hidden
@@ -202,8 +263,19 @@ struct AppConfig: Codable, Equatable {
     /// waveform alone — it answers the only question you have while speaking ("is it hearing
     /// me?"). The finished message still shows in every mode.
     var pillDetail = PillDetail.hidden
+    var pillStyle = PillStyle.wave
     /// Hold fn on its own to talk; fn+Space stays hands-free.
     var fnHoldToTalk = true
+    var waveformTint = WaveformTint.auto
+    /// Two hex colours for `.custom`. Empty until somebody picks.
+    var waveformColors: [String] = []
+    /// Summon the desktop character when you dictate.
+    ///
+    /// Off by default. A character that appears on someone's desktop without being asked for is a
+    /// surprise, and the first reaction to a surprise on your screen is to work out how to remove it.
+    var showPet = false
+    /// Which character sits on the pill while you talk. Empty means the built-in one.
+    var sidekick = ""
 
     var polish = false
     var polishModel = "claude-opus-5"
@@ -235,7 +307,12 @@ struct AppConfig: Codable, Equatable {
         useScreenContext = try c.decodeIfPresent(Bool.self, forKey: .useScreenContext) ?? d.useScreenContext
         learnFromEdits = try c.decodeIfPresent(Bool.self, forKey: .learnFromEdits) ?? d.learnFromEdits
         pillDetail = try c.decodeIfPresent(PillDetail.self, forKey: .pillDetail) ?? d.pillDetail
+        pillStyle = try c.decodeIfPresent(PillStyle.self, forKey: .pillStyle) ?? d.pillStyle
         fnHoldToTalk = try c.decodeIfPresent(Bool.self, forKey: .fnHoldToTalk) ?? d.fnHoldToTalk
+        showPet = try c.decodeIfPresent(Bool.self, forKey: .showPet) ?? d.showPet
+        waveformTint = try c.decodeIfPresent(WaveformTint.self, forKey: .waveformTint) ?? d.waveformTint
+        waveformColors = try c.decodeIfPresent([String].self, forKey: .waveformColors) ?? d.waveformColors
+        sidekick = try c.decodeIfPresent(String.self, forKey: .sidekick) ?? d.sidekick
         polish = try c.decodeIfPresent(Bool.self, forKey: .polish) ?? d.polish
         polishModel = try c.decodeIfPresent(String.self, forKey: .polishModel) ?? d.polishModel
         polishMinChars = try c.decodeIfPresent(Int.self, forKey: .polishMinChars) ?? d.polishMinChars

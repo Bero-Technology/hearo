@@ -29,6 +29,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         engine.prepare()
         PillController.shared.attach(engine)
+        // Attached unconditionally; whether it ever appears is the controller's own decision, taken
+        // from the setting at the moment a dictation starts. Attaching only when the setting is on
+        // would mean toggling it needed a relaunch.
+        PetController.shared.attach(engine)
         buildMainMenu()
         buildStatusItem()
 
@@ -280,12 +284,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(hint)
 
         menu.addItem(.separator())
+        // In the menu bar, not only in Settings. It was in Settings alone — below the API key, the
+        // token endpoint and the language list — and someone who had asked for the character three
+        // times running still never found it. A feature nobody can reach is a feature nobody has.
+        let pet = NSMenuItem(title: "桌面角色", action: #selector(togglePet), keyEquivalent: "")
+        pet.state = ConfigStore.shared.config.showPet ? .on : .off
+        menu.addItem(pet)
+        add(to: menu, title: "挑一个角色…", action: #selector(openCharacterPicker))
+
+        menu.addItem(.separator())
         add(to: menu, title: "听写历史…", action: #selector(openHistory), key: "h", modifiers: [.command, .shift])
         add(to: menu, title: "词汇表…", action: #selector(openVocabulary), key: "v", modifiers: [.command, .shift])
         add(to: menu, title: "设置…", action: #selector(openSettings), key: ",", modifiers: [.command])
         menu.addItem(.separator())
         add(to: menu, title: "关于 \(AppInfo.name)", action: #selector(showAbout))
         add(to: menu, title: "退出", action: #selector(quit), key: "q", modifiers: [.command])
+    }
+
+    @objc private func togglePet() {
+        let on = !ConfigStore.shared.config.showPet
+        ConfigStore.shared.config.showPet = on
+        if !on { PetController.shared.stop() }
+        L("desktop pet setting: \(on ? "on" : "off")")
+        buildStatusItem()
+    }
+
+    @objc private func openCharacterPicker() {
+        CharacterPicker.shared.show()
     }
 
     private func add(
