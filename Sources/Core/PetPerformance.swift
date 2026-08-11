@@ -3,11 +3,11 @@ import Foundation
 
 /// The little play the pet puts on around one dictation.
 ///
-/// A cat digs up out of the ground when you start talking, listens while you do, drops a letter
-/// when the words land, and walks off. The letter is the point: it *is* the text going into your
-/// input field, which makes this the first animation in the app that means something rather than
-/// decorating something. A pet that merely idles on the desktop is a toy; a pet that delivers your
-/// sentence is the app telling you what just happened.
+/// A cat climbs out from behind the pill when you start talking, is alive while you talk, and
+/// leaves when you stop. That is the whole play, and deliberately so: an earlier version had it set
+/// down a letter on the way out — the letter being the text that had just landed in your field —
+/// which was a nice idea and one beat too many. Every extra beat is something still happening after
+/// the thing you were waiting for already happened.
 ///
 /// Separate from `PetBehavior` on purpose. That one is Shimeji's contribution — free roaming,
 /// gravity, random ideas, no idea what the app does. This one is scored to the dictation and knows
@@ -23,20 +23,16 @@ struct PetPerformance: Equatable {
         case emerging
         /// Up, listening, reacting to the voice.
         case attending
-        /// Putting the letter down.
-        case delivering
-        /// Walking off, letter left behind.
+        /// Walking off.
         case leaving
     }
 
     enum Cue {
         /// Dictation started.
         case begin
-        /// The text landed — deliver the letter, then go.
-        case deliver
-        /// Nothing to deliver: just leave. A failed session should not mime handing you a letter
-        /// that does not exist.
-        case dismiss
+        /// Dictation is over, whether it produced text or not. One cue rather than two: with no
+        /// letter to hand over, "it worked" and "it failed" are the same exit.
+        case end
     }
 
     /// The three states the animation is scored to.
@@ -58,7 +54,7 @@ struct PetPerformance: Equatable {
         switch beat {
         case .hidden: return .idle
         case .emerging, .attending: return .recording
-        case .delivering, .leaving: return .finished
+        case .leaving: return .finished
         }
     }
 
@@ -77,7 +73,6 @@ struct PetPerformance: Equatable {
     // the same one the pill grows with. Set to roughly how long that spring takes to settle, so the
     // cat is finished arriving at the moment the beat says it has arrived.
     static let emergeTime = 0.50
-    static let deliverTime = 0.55
     static let leaveTime = 1.10
 
     /// Target, not a curve: 0 = buried, 1 = out of the ground.
@@ -90,7 +85,7 @@ struct PetPerformance: Equatable {
     var rise: Double {
         switch beat {
         case .hidden: return restsInView ? 1 : 0
-        case .emerging, .attending, .delivering, .leaving: return 1
+        case .emerging, .attending, .leaving: return 1
         }
     }
 
@@ -98,9 +93,6 @@ struct PetPerformance: Equatable {
     var exit: Double {
         beat == .leaving ? 1 : 0
     }
-
-    /// The letter's own progress, 0…1, or nil when there is no letter in this performance.
-    private(set) var letter: Double?
 
     var isVisible: Bool { beat != .hidden || restsInView }
 
@@ -112,13 +104,7 @@ struct PetPerformance: Equatable {
             // floor and climb back out every time you pressed the key.
             beat = (beat == .hidden && !restsInView) ? .emerging : .attending
             t = 0
-            letter = nil
-        case .deliver:
-            guard beat != .hidden else { return }
-            beat = .delivering
-            t = 0
-            letter = 0
-        case .dismiss:
+        case .end:
             guard beat != .hidden else { return }
             beat = .leaving
             t = 0
@@ -138,14 +124,9 @@ struct PetPerformance: Equatable {
         case .attending:
             // Held until something cues it. The pet waits as long as you talk.
             t += dt
-        case .delivering:
-            t += dt / Self.deliverTime
-            // The letter is a target too — it is set down on the same spring everything else moves on.
-            letter = 1
-            if t >= 1 { beat = .leaving; t = 0 }
         case .leaving:
             t += dt / Self.leaveTime
-            if t >= 1 { beat = .hidden; t = 0; letter = nil }
+            if t >= 1 { beat = .hidden; t = 0 }
         }
     }
 

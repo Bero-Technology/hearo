@@ -465,50 +465,46 @@ check("standing keeps the direction it was facing", String(turner.facing(previou
 
 print("pet performance")
 
-func run(_ perf: inout PetPerformance, seconds: Double) {
+func runPlay(_ perf: inout PetPerformance, seconds: Double) {
     let step = 1.0 / 60
     var elapsed = 0.0
     while elapsed < seconds { perf.advance(dt: step); elapsed += step }
 }
 
-// The whole play, in the three states a person would name.
-var show = PetPerformance()
-check("nothing is happening", String(describing: show.stage), "idle")
-check("buried when idle", String(format: "%.2f", show.rise), "0.00")
+// The whole play, in the three states a person would name. There are only three beats now: the
+// letter it used to set down on the way out was one beat too many — everything after the thing you
+// were waiting for is something still happening when you have already moved on.
+var play = PetPerformance()
+check("nothing is happening", String(describing: play.stage), "idle")
+check("buried when idle", String(format: "%.2f", play.rise), "0.00")
 
-show.cue(.begin)
-check("pressing the key starts recording", String(describing: show.stage), "recording")
-run(&show, seconds: PetPerformance.emergeTime + 0.1)
-check("fully out of the ground once it has dug up", String(format: "%.2f", show.rise), "1.00")
-check("still recording while you talk", String(describing: show.stage), "recording")
+play.cue(.begin)
+check("pressing the key starts recording", String(describing: play.stage), "recording")
+runPlay(&play, seconds: PetPerformance.emergeTime + 0.1)
+check("fully out from under the bar once it has climbed", String(format: "%.2f", play.rise), "1.00")
+check("still recording while you talk", String(describing: play.stage), "recording")
 
-show.cue(.deliver)
-check("finishing hands over a letter", show.letter != nil ? "letter" : "none", "letter")
-check("and moves to the finished state", String(describing: show.stage), "finished")
+play.cue(.end)
+check("stopping sends it away", String(describing: play.stage), "finished")
+runPlay(&play, seconds: PetPerformance.leaveTime + 0.2)
+check("then it is gone again", String(describing: play.stage), "idle")
 
-run(&show, seconds: PetPerformance.deliverTime + PetPerformance.leaveTime + 0.2)
-check("then it is gone again", String(describing: show.stage), "idle")
-check("and takes the letter reference with it", show.letter == nil ? "cleared" : "left behind", "cleared")
-
-// A failed session must not mime handing over something that does not exist.
-var failed = PetPerformance()
-failed.cue(.begin)
-failed.cue(.dismiss)
-check("a dismissed session leaves without a letter", failed.letter == nil ? "none" : "letter", "none")
-
-// Resting in view: no digging up, because it never went under.
+// Resting in view: no climbing out, because it never went under.
 var resident = PetPerformance()
 resident.restsInView = true
 check("a resident pet is visible while idle", resident.isVisible ? "visible" : "hidden", "visible")
 resident.cue(.begin)
-check("and does not duck into the floor to re-emerge",
-      String(format: "%.2f", resident.rise), "1.00")
+check("and does not duck under the bar to re-emerge", String(format: "%.2f", resident.rise), "1.00")
 
-// A slept-through frame must not fast-forward the play past its own letter.
+// A cue while nothing is on screen must not start an exit from nowhere.
+var quiet = PetPerformance()
+quiet.cue(.end)
+check("ending a play that never began does nothing", String(describing: quiet.stage), "idle")
+
+// A slept-through frame must not fast-forward the play past its own beat.
 var stalled = PetPerformance()
 stalled.cue(.begin)
-stalled.cue(.deliver)
 stalled.advance(dt: 3600)
-check("one huge frame does not skip to the end", String(describing: stalled.stage), "finished")
+check("one huge frame does not skip ahead", String(describing: stalled.stage), "recording")
 
 exit(failures == 0 ? 0 : 1)

@@ -54,9 +54,9 @@ final class PetController: NSObject {
 
     /// The play, cued by what the app is actually doing.
     ///
-    /// `.done` is the only cue that carries a letter — that is the moment text went into your
-    /// field, and the letter is that text. A failed session leaves without miming the delivery of
-    /// something that does not exist.
+    /// Done and failed are the same exit: the character came out to keep you company while you
+    /// spoke, not to report a result — the pill already does that, and doing it twice in two places
+    /// is how an interface starts feeling busy.
     private func react(to phase: DictationEngine.Phase) {
         guard mode == .performing else { return }
         switch phase {
@@ -64,10 +64,8 @@ final class PetController: NSObject {
             guard ConfigStore.shared.config.showPet else { return }
             if !isRunning { start() }
             performance.cue(.begin)
-        case .done:
-            performance.cue(.deliver)
-        case .failed:
-            performance.cue(.dismiss)
+        case .done, .failed:
+            performance.cue(.end)
         case .finalizing, .polishing, .idle:
             break
         }
@@ -177,7 +175,7 @@ final class PetController: NSObject {
                 guard let self else { return }
                 switch step % 4 {
                 case 0: self.performance.cue(.begin)
-                case 2: self.performance.cue(.deliver)
+                case 2: self.performance.cue(.end)
                 default: break
                 }
                 step += 1
@@ -273,7 +271,6 @@ final class PetController: NSObject {
             model.facing = performance.exit > 0 ? -1 : 1
             model.rise = performance.rise
             model.exit = performance.exit
-            model.letter = performance.letter
         }
         place()
     }
@@ -290,10 +287,12 @@ final class PetController: NSObject {
             // hiding both; parking it far away would make them two unrelated objects.
             x: screen.frame.midX - Design.pillCollapsedWidth / 2
                 - Design.characterGap - Self.boxSize.width / 2,
-            // A third of the way up the capsule, not on top of it. The pet window sits below the
-            // pill's level, so anything at or under this line is covered by the capsule — which is
-            // what makes it read as coming out from *behind* the bar rather than standing on it.
-            y: PillController.capsuleBaseline(on: screen) + Design.pillHeight * 0.35
+            // Feet exactly on the capsule's own bottom edge, so the two stand on one ground line.
+            // Parked partway up the capsule instead, the character was neither aligned with the bar
+            // nor clearly behind it — and two objects sharing a surface is the whole reason they
+            // read as belonging to the same thing. It still climbs out from under that line, which
+            // is what the pet window's lower level buys.
+            y: PillController.capsuleBaseline(on: screen)
         )
     }
 
@@ -361,33 +360,6 @@ extension PetController: NSMenuDelegate {
     }
 }
 
-/// The letter the cat leaves behind — the sentence that just went into your input field.
-///
-/// Drawn rather than an SF Symbol: `envelope.fill` is a UI glyph and reads as a mail app's icon
-/// sitting on the desktop. This one is a paper object with a shadow, which is what a cat would
-/// plausibly be carrying.
-private struct Envelope: View {
-    var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 2.5)
-                .fill(Color(red: 0.98, green: 0.96, blue: 0.90))
-            // The flap: two strokes meeting in the middle, which is all it takes to read as an
-            // envelope rather than a card.
-            GeometryReader { geo in
-                Path { p in
-                    p.move(to: CGPoint(x: 0, y: 0))
-                    p.addLine(to: CGPoint(x: geo.size.width / 2, y: geo.size.height * 0.55))
-                    p.addLine(to: CGPoint(x: geo.size.width, y: 0))
-                }
-                .stroke(Color(red: 0.78, green: 0.68, blue: 0.55), lineWidth: 1.2)
-            }
-            RoundedRectangle(cornerRadius: 2.5)
-                .strokeBorder(Color(red: 0.72, green: 0.62, blue: 0.50), lineWidth: 1)
-        }
-        .shadow(color: .black.opacity(0.28), radius: 3, y: 2)
-    }
-}
-
 /// Takes every click on the pet, whichever button it was.
 ///
 /// Left-click opens the menu too, not just right-click. "点这个人物" is what a person does first,
@@ -450,8 +422,6 @@ final class PetModel: ObservableObject {
     @Published var rise: Double = 1
     /// 0…1 through the walk-off.
     @Published var exit: Double = 0
-    /// The letter's progress, nil when there is none.
-    @Published var letter: Double?
     /// How far the character has to move down to be out of sight — its own height, measured.
     @Published var travel: CGFloat = 240
 }
@@ -464,15 +434,6 @@ private struct PetView: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            if let letter = model.letter {
-                Envelope()
-                    .frame(width: 30, height: 21)
-                    // Set down at the pet's feet, then left there. It stays put while the cat walks
-                    // off, which is the whole gesture: the letter is for you, not for the cat.
-                    .offset(x: 34, y: -6 - 26 * (1 - letter))
-                    .opacity(letter)
-                    .animation(Design.grow, value: letter)
-            }
             character
                 // Mirrored rather than a separate set of left-facing art: a kit author should not
                 // have to draw everything twice, and a Shimeji set does not contain the other side.
