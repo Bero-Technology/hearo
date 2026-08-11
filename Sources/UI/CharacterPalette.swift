@@ -28,10 +28,92 @@ enum CharacterPalette {
     private static let minimumSamples = 40
 
     /// Two colours for the gradient, or nil to keep the app's own.
+    ///
+    /// Answered from the cache when there is one. Sampling costs a few milliseconds, which is
+    /// nothing once — but it was being paid again on every launch for an answer that cannot have
+    /// changed, and "cheap" is not the same as "free enough to repeat for ever".
     static func gradient(for id: String) -> (Color, Color)? {
         if let stated = builtinGradient(for: id) { return stated }
-        guard let image = artwork(for: id) else { return nil }
-        return extract(from: image)
+        switch Cache.read(id) {
+        case .colours(let a, let b): return (a, b)
+        case .noColour: return nil
+        case .unknown: return prepare(id)
+        }
+    }
+
+    /// Sample and remember. Called during the one-time preparation pass, and lazily as a fallback
+    /// for anything that pass has not reached yet.
+    @discardableResult
+    static func prepare(_ id: String) -> (Color, Color)? {
+        guard let image = artwork(for: id) else {
+            Cache.write(id, nil)
+            return nil
+        }
+        let result = extract(from: image)
+        Cache.write(id, result)
+        return result
+    }
+
+    /// Colours on disk, so a restart does not re-derive what it already knew.
+    ///
+    /// A miss and a "this character has no usable colour" are stored differently on purpose: without
+    /// that distinction, every launch would re-sample every muted character to rediscover that they
+    /// are still muted.
+    private enum Cache {
+        private static var url: URL { AppInfo.supportDir.appendingPathComponent("palettes.json") }
+
+        private static var all: [String: [String]] {
+            get {
+                guard let data = try? Data(contentsOf: url),
+                      let raw = try? JSONDecoder().decode([String: [String]].self, from: data)
+                else { return [:] }
+                return raw
+            }
+            set {
+                guard let data = try? JSONEncoder().encode(newValue) else { return }
+                writePrivately(data, to: url)
+            }
+        }
+
+        /// Three states, not two. "Never looked" and "looked, and there is nothing worth using"
+        /// have to be distinguishable, or every launch re-samples every muted character to
+        /// rediscover that it is still muted.
+        enum Entry {
+            case unknown
+            case noColour
+            case colours(Color, Color)
+        }
+
+        static func read(_ id: String) -> Entry {
+            guard let entry = all[id] else { return .unknown }
+            guard entry.count == 2, let a = color(entry[0]), let b = color(entry[1]) else {
+                return .noColour
+            }
+            return .colours(a, b)
+        }
+
+        static func write(_ id: String, _ colors: (Color, Color)?) {
+            var table = all
+            table[id] = colors.map { [hex($0.0), hex($0.1)] } ?? []
+            all = table
+        }
+
+        private static func hex(_ color: Color) -> String {
+            let ns = NSColor(color).usingColorSpace(.sRGB) ?? .white
+            return String(format: "#%02X%02X%02X", Int(ns.redComponent * 255),
+                          Int(ns.greenComponent * 255), Int(ns.blueComponent * 255))
+        }
+
+        private static func color(_ text: String) -> Color? {
+            var value: UInt64 = 0
+            let cleaned = text.hasPrefix("#") ? String(text.dropFirst()) : text
+            guard cleaned.count == 6, Scanner(string: cleaned).scanHexInt64(&value) else { return nil }
+            return Color(
+                red: Double((value >> 16) & 0xFF) / 255,
+                green: Double((value >> 8) & 0xFF) / 255,
+                blue: Double(value & 0xFF) / 255
+            )
+        }
     }
 
     /// Where to find a picture of this character.

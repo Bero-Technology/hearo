@@ -76,16 +76,56 @@ private struct CharacterPickerView: View {
     }
 
     private var footer: some View {
-        HStack(spacing: 8) {
-            Text(Live2DView.isAvailable
-                 ? "点一下就换。选中的那个是活的，其余是它自己渲染出来的静图。"
-                 : "跑一次 ./Tools/fetch-live2d.sh 可以装上 Live2D 角色。")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+        HStack(spacing: 10) {
+            if thumbs.total > 0 {
+                // Twenty silent seconds reads as a broken window. Saying what is happening, and how
+                // much of it is left, is the difference between waiting and wondering.
+                ProgressView(value: Double(thumbs.total - thumbs.remaining), total: Double(thumbs.total))
+                    .frame(width: 120)
+                Text("正在准备角色 \(thumbs.total - thumbs.remaining)/\(thumbs.total)")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            } else {
+                Text(Live2DView.isAvailable
+                     ? "点一下就换。选中的那个是活的，其余是它自己渲染出来的静图。"
+                     : "跑一次 ./Tools/fetch-live2d.sh 可以装上 Live2D 角色。")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
             Spacer()
+            Button("导入角色…") { importCharacter() }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
+    }
+
+    /// Bring in a character from a folder or an archive.
+    ///
+    /// The official free models are not machine-downloadable — the links on Live2D's own pages are
+    /// behind scripting, and a downloader built on guessed URLs is one that breaks silently the day
+    /// they reorganise. So the app takes what you already have instead, which also covers everything
+    /// bought or commissioned elsewhere. We should not be bundling other people's characters anyway;
+    /// their licences are not ours to decide.
+    private func importCharacter() {
+        let panel = NSOpenPanel()
+        panel.title = "选一个 Live2D 模型文件夹，或者一个角色包"
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let source = panel.url else { return }
+        do {
+            let name = try CharacterImport.install(from: source)
+            L("imported character: \(name)")
+            Live2DThumbnails.shared.ensure(Live2DView.installedModels())
+            store.config.sidekick = name
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "导入失败"
+            // The reason, not just the fact. "Import failed" tells you to try again; telling you
+            // there is no model3.json in there tells you what to look for.
+            alert.informativeText = error.localizedDescription
+            alert.runModal()
+        }
     }
 
     private func cellView(_ entry: CharacterCatalog.Entry) -> some View {

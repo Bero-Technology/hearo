@@ -89,10 +89,10 @@ MainActor.assumeIsolated {
     app.setActivationPolicy(.accessory)
     if let importPath {
         do {
-            let kit = try SidekickStore.shared.install(
-                from: URL(fileURLWithPath: importPath), replacing: true
-            )
-            print("installed: \(kit.manifest.name)  (\(kit.manifest.layers.count) 层)")
+            // The same door the picker's 导入角色… button uses. A CLI path that goes somewhere else
+            // tests something other than the thing people will actually run.
+            let id = try CharacterImport.install(from: URL(fileURLWithPath: importPath))
+            print("installed: \(id)")
             exit(0)
         } catch {
             print("install failed: \(error.localizedDescription)")

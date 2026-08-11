@@ -122,7 +122,7 @@ final class SidekickStore: ObservableObject {
         fm.fileExists(atPath: source.path, isDirectory: &isDirectory)
         if !isDirectory.boolValue {
             try fm.createDirectory(at: scratch, withIntermediateDirectories: true)
-            try unzip(source, into: scratch)
+            try Self.unzip(source, into: scratch)
             payload = scratch
         }
 
@@ -207,7 +207,9 @@ final class SidekickStore: ObservableObject {
 
     /// `ditto` rather than a zip library: it ships with macOS, it is what build.sh already uses to
     /// make archives, and it keeps this file free of a dependency the project does not have.
-    private func unzip(_ archive: URL, into directory: URL) throws {
+    /// Shared with the Live2D importer, which extracts the same kind of archive under the same
+    /// rule: `ditto --noqtn` and nothing that can follow a link out of the destination.
+    static func unzip(_ archive: URL, into directory: URL) throws {
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
         task.arguments = ["-x", "-k", "--noqtn", archive.path, directory.path]

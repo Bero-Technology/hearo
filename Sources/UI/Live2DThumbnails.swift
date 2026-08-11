@@ -25,6 +25,11 @@ final class Live2DThumbnails: NSObject, ObservableObject, WKScriptMessageHandler
     private var timeout: DispatchWorkItem?
     /// Bumped when a picture lands, so SwiftUI redraws a grid that was showing a placeholder.
     @Published private(set) var generation = 0
+    /// How many characters are still being prepared, and how many the run started with. Shown as a
+    /// progress bar: this takes twenty seconds the first time, and twenty silent seconds reads as a
+    /// window that is broken rather than one that is working.
+    @Published private(set) var remaining = 0
+    @Published private(set) var total = 0
 
     private override init() { super.init() }
 
@@ -47,6 +52,8 @@ final class Live2DThumbnails: NSObject, ObservableObject, WKScriptMessageHandler
         let missing = models.filter { !FileManager.default.fileExists(atPath: url(for: $0).path) }
         guard !missing.isEmpty else { return }
         pending.append(contentsOf: missing.filter { !pending.contains($0) && $0 != current })
+        total = pending.count + (current == nil ? 0 : 1)
+        remaining = total
         startNext()
     }
 
@@ -91,6 +98,8 @@ final class Live2DThumbnails: NSObject, ObservableObject, WKScriptMessageHandler
         web = nil
         current = nil
         generation += 1
+        remaining = max(0, remaining - 1)
+        if pending.isEmpty { total = 0; remaining = 0 }
         startNext()
     }
 
@@ -149,6 +158,10 @@ final class Live2DThumbnails: NSObject, ObservableObject, WKScriptMessageHandler
         // the answer: Shimeji sprites, Cubism framing, and now this.
         let cropped = Self.trimmed(data) ?? data
         try? cropped.write(to: url(for: model))
+        // Sampled while the picture is fresh, so choosing a character later costs nothing at all.
+        // Preparing both in one pass is the difference between "set it up once" and "it does a
+        // little work every time you touch it".
+        CharacterPalette.prepare(Builtin.live2dPrefix + model)
         L("live2d thumbnail written: \(model)")
     }
 }
