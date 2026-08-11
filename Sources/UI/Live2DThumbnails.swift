@@ -82,8 +82,7 @@ final class Live2DThumbnails: NSObject, ObservableObject, WKScriptMessageHandler
         web.setValue(false, forKey: "drawsBackground")
         self.web = web
 
-        let wanted = model.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? model
-        if let url = URL(string: "\(Live2DView.scheme)://local/pet.html?model=\(wanted)&snapshot=1") {
+        if let url = Live2DView.pageURL(model: model, snapshot: true) {
             web.load(URLRequest(url: url))
         }
 

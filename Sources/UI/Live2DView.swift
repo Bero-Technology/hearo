@@ -130,6 +130,21 @@ struct Live2DView: NSViewRepresentable {
     /// The scheme the page is served under. Anything but file://, which is the point.
     static let scheme = "hearolive2d"
 
+    /// The page URL that renders one character.
+    ///
+    /// One function because there are two callers. The thumbnail grid built its own URL and left
+    /// `legacy` off it — so a Cubism 2 character animated fine on the desktop and came out as an
+    /// empty cell in the picker, without even the line telling you which file is missing. Same
+    /// mistake as the screen the pet lands on: a question answered in two places eventually gets
+    /// two answers.
+    static func pageURL(model: String, snapshot: Bool = false) -> URL? {
+        let wanted = model.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? model
+        var query = "model=\(wanted)"
+        if manifest(for: model)?.legacy == true { query += "&legacy=1" }
+        if snapshot { query += "&snapshot=1" }
+        return URL(string: "\(scheme)://local/pet.html?\(query)")
+    }
+
     /// Shared with the thumbnail renderer, which loads the same page from the same two roots.
     static func fileServer() -> WKURLSchemeHandler {
         FileServer(roots: [page, assets].compactMap { $0 })
@@ -231,9 +246,7 @@ struct Live2DView: NSViewRepresentable {
 
     private func load(_ model: String, into web: WKWebView, coordinator: Bridge) {
         coordinator.loaded = model
-        let wanted = model.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? model
-        let legacy = Self.manifest(for: model)?.legacy == true ? "&legacy=1" : ""
-        guard let url = URL(string: "\(Self.scheme)://local/pet.html?model=\(wanted)\(legacy)") else { return }
+        guard let url = Self.pageURL(model: model) else { return }
         web.load(URLRequest(url: url))
     }
 }
