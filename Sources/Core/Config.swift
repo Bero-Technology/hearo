@@ -142,6 +142,28 @@ enum Builtin {
     }
 }
 
+/// Where the waveform's colours come from.
+///
+/// Three, because there are genuinely three answers and collapsing them loses one: the character's
+/// own colours, colours you picked, and the ones the app shipped with. An "automatic" switch alone
+/// would mean the only way back to amber is to choose a character that happens to be amber.
+enum WaveformTint: String, Codable, CaseIterable {
+    /// Sampled from the character standing next to the bar.
+    case auto
+    /// Two colours you chose.
+    case custom
+    /// The app's own amber-to-coral, from before there were characters at all.
+    case classic
+
+    var label: String {
+        switch self {
+        case .auto: return "跟着角色"
+        case .custom: return "自己调"
+        case .classic: return "默认"
+        }
+    }
+}
+
 enum PillStyle: String, Codable, CaseIterable {
     /// The default, and the one that needs nothing installed.
     case wave
@@ -244,6 +266,9 @@ struct AppConfig: Codable, Equatable {
     var pillStyle = PillStyle.wave
     /// Hold fn on its own to talk; fn+Space stays hands-free.
     var fnHoldToTalk = true
+    var waveformTint = WaveformTint.auto
+    /// Two hex colours for `.custom`. Empty until somebody picks.
+    var waveformColors: [String] = []
     /// Summon the desktop character when you dictate.
     ///
     /// Off by default. A character that appears on someone's desktop without being asked for is a
@@ -285,6 +310,8 @@ struct AppConfig: Codable, Equatable {
         pillStyle = try c.decodeIfPresent(PillStyle.self, forKey: .pillStyle) ?? d.pillStyle
         fnHoldToTalk = try c.decodeIfPresent(Bool.self, forKey: .fnHoldToTalk) ?? d.fnHoldToTalk
         showPet = try c.decodeIfPresent(Bool.self, forKey: .showPet) ?? d.showPet
+        waveformTint = try c.decodeIfPresent(WaveformTint.self, forKey: .waveformTint) ?? d.waveformTint
+        waveformColors = try c.decodeIfPresent([String].self, forKey: .waveformColors) ?? d.waveformColors
         sidekick = try c.decodeIfPresent(String.self, forKey: .sidekick) ?? d.sidekick
         polish = try c.decodeIfPresent(Bool.self, forKey: .polish) ?? d.polish
         polishModel = try c.decodeIfPresent(String.self, forKey: .polishModel) ?? d.polishModel

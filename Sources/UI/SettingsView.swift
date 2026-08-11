@@ -6,6 +6,36 @@ import SwiftUI
 struct SettingsView: View {
     @ObservedObject private var store = ConfigStore.shared
     @ObservedObject private var installed = SidekickStore.shared
+    @ObservedObject private var palette = PaletteStore.shared
+
+    private var waveformCaption: String {
+        switch store.config.waveformTint {
+        case .auto:
+            return "从角色的画里取色。没有鲜艳颜色的角色（白猫、黑猫）会得到它自己的灰阶。"
+        case .custom:
+            return "两个颜色之间是渐变。"
+        case .classic:
+            return "App 原本的琥珀到珊瑚。"
+        }
+    }
+
+    /// Writes back as hex, because that is what the config file holds — a Color is not something
+    /// that survives a round trip through JSON.
+    private func customBinding(_ index: Int) -> Binding<Color> {
+        Binding(
+            get: {
+                PaletteStore.pair(from: store.config.waveformColors)
+                    .map { index == 0 ? $0.0 : $0.1 } ?? (index == 0 ? Design.warm : Design.hot)
+            },
+            set: { picked in
+                var colors = store.config.waveformColors
+                if colors.count != 2 { colors = [PaletteStore.hex(Design.warm), PaletteStore.hex(Design.hot)] }
+                colors[index] = PaletteStore.hex(picked)
+                store.config.waveformColors = colors
+                PaletteStore.shared.refresh()
+            }
+        )
+    }
 
     /// The picture the picker already rendered. Nothing is drawn when the chosen character is not
     /// installed — which is also the state the toggle above is about, so an empty square here is
@@ -305,6 +335,47 @@ struct SettingsView: View {
                     caption(Live2DView.isAvailable
                         ? "按下热键时它从浮窗后面爬出来，跟着你的声音动，说完自己走掉。浮窗的角色模式和桌宠共用这个选择。"
                         : "跑一次 ./Tools/fetch-live2d.sh 可以装上 Live2D 角色。")
+
+                    // Under the character, because that is what it is about: the bar wears the
+                    // character's colours unless you say otherwise.
+                    Divider().padding(.vertical, 4)
+                    Text("波形颜色").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+
+                    Picker("", selection: Binding(
+                        get: { store.config.waveformTint },
+                        set: { tint in
+                            store.config.waveformTint = tint
+                            // Seeded from whatever is on screen right now, so switching to 自己调
+                            // starts from what you were looking at instead of from black.
+                            if tint == .custom, store.config.waveformColors.count != 2 {
+                                let now = PaletteStore.shared.accent
+                                store.config.waveformColors = [
+                                    PaletteStore.hex(now?.0 ?? Design.warm),
+                                    PaletteStore.hex(now?.1 ?? Design.hot),
+                                ]
+                            }
+                            PaletteStore.shared.refresh()
+                        }
+                    )) {
+                        ForEach(WaveformTint.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(maxWidth: 260)
+
+                    HStack(spacing: 10) {
+                        if store.config.waveformTint == .custom {
+                            ColorPicker("", selection: customBinding(0)).labelsHidden()
+                            ColorPicker("", selection: customBinding(1)).labelsHidden()
+                        }
+                        // The bar itself, at the size it appears in the HUD. A pair of swatches
+                        // shows two colours; the thing being chosen is the ramp between them.
+                        RoundedRectangle(cornerRadius: 3)
+                            .fill(palette.gradient)
+                            .frame(width: 160, height: 10)
+                    }
+
+                    caption(waveformCaption)
                 }
 
                 section("行为") {

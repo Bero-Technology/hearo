@@ -50,10 +50,20 @@ struct Live2DStoreView: View {
             }
 
             Divider()
-            Text("个人和年营收 1000 万日元以下的企业可以免费使用，发布协议只在你发布内容时才触发。")
-                .font(.system(size: 10))
-                .foregroundStyle(.secondary)
-                .padding(10)
+            HStack(spacing: 8) {
+                Text("个人和年营收 1000 万日元以下的企业可以免费使用，发布协议只在你发布内容时才触发。")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                // nizima is Live2D's own marketplace and has no public API — models there are files
+                // you download. That path already works: 从文件导入… takes them. So this is a link
+                // out, not a store embedded in a store.
+                Button("更多角色（nizima）") {
+                    if let url = URL(string: "https://nizima.com/") { NSWorkspace.shared.open(url) }
+                }
+                .controlSize(.small)
+            }
+            .padding(10)
         }
         .frame(width: 520, height: 560)
         .task { await load() }
