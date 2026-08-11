@@ -37,6 +37,22 @@ final class PillController {
     private static let followsYouEverywhere: NSWindow.CollectionBehavior =
         [.canJoinAllSpaces, .ignoresCycle, .stationary]
 
+    /// Which screen the HUD belongs on right now.
+    ///
+    /// The screen the pointer is on — that is the one you are working on, which is not always the
+    /// one holding the frontmost window and is definitely not always `NSScreen.main`.
+    ///
+    /// Exposed because the desktop character has to land on the *same* one. It used to ask
+    /// `NSScreen.main` itself, and only once, when its window was created: two different questions
+    /// answered at two different times, which on a second display put the character on one screen
+    /// and the bar it climbs out from behind on another.
+    static func hudScreen() -> NSScreen? {
+        let mouse = NSEvent.mouseLocation
+        return NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) }
+            ?? NSScreen.main
+            ?? NSScreen.screens.first
+    }
+
     /// Where the capsule's bottom edge sits on screen.
     ///
     /// Exposed because the desktop pet climbs out from behind this line, and the alternative is a
@@ -121,11 +137,7 @@ final class PillController {
     /// Bottom-centre of whichever screen the pointer is on — that is the screen you are
     /// working on, which is not always the one holding the frontmost window.
     private func reposition(_ panel: NSPanel) {
-        let mouse = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) }
-            ?? NSScreen.main
-            ?? NSScreen.screens.first
-        guard let screen else { return }
+        guard let screen = Self.hudScreen() else { return }
         // Centred on the physical screen, not on visibleFrame: a side Dock shrinks the visible
         // area and would push the HUD visibly off-centre. Vertically we do respect
         // visibleFrame, so a bottom Dock pushes the pill up instead of hiding under it.

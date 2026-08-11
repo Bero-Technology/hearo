@@ -71,6 +71,14 @@ final class PetController: NSObject {
                 return
             }
             if !isRunning { start() }
+            // Re-perched every time, not once when the window was made. Which screen the HUD is on
+            // is answered fresh on every dictation — the pointer moves between displays, displays
+            // get plugged in, and a character pinned to wherever it first appeared ends up climbing
+            // out from behind a bar that is no longer there.
+            if mode == .performing, let screen = PillController.hudScreen() {
+                behavior.position = Self.perch(on: screen)
+                place()
+            }
             performance.cue(.begin)
         case .done, .failed:
             performance.cue(.end)
@@ -83,7 +91,7 @@ final class PetController: NSObject {
 
     func start(mode requested: Mode = .performing) {
         mode = requested
-        guard panel == nil, let screen = NSScreen.main else { return }
+        guard panel == nil, let screen = PillController.hudScreen() else { return }
         guard let engine else {
             L("desktop pet asked to start before attach() — nothing to react to")
             return
@@ -325,7 +333,7 @@ final class PetController: NSObject {
 
     /// The screen the pet is currently standing on, so it keeps its footing when displays change.
     private func currentScreen() -> NSScreen? {
-        NSScreen.screens.first { $0.frame.contains(behavior.position) } ?? NSScreen.main
+        NSScreen.screens.first { $0.frame.contains(behavior.position) } ?? PillController.hudScreen()
     }
 
     private func place() {
