@@ -237,6 +237,35 @@ enum CharacterPalette {
         let ranked = weight.indices.sorted { weight[$0] > weight[$1] }
         guard let first = ranked.first, weight[first] > 0 else { return nil }
 
+        /// Lift a colour until it can actually be seen on the capsule.
+        ///
+        /// The neutral ramp got a floor for this reason and the chromatic path did not, which was an
+        /// oversight with a visible cost: Shizuku samples to a dark red whose luminance is 82 against
+        /// a capsule around 40, and the older half of the bars is drawn at 30% opacity on top of
+        /// that. The waveform was there and unreadable.
+        ///
+        /// Floored on *luminance*, not on HSB brightness. They are not the same thing: #9E303D sits
+        /// at brightness 0.62 and still disappears, because brightness knows nothing about how
+        /// little the eye gets from a saturated red.
+        func lifted(_ color: Color) -> Color {
+            let ns = NSColor(color).usingColorSpace(.sRGB) ?? .white
+            func luminance(_ c: NSColor) -> CGFloat {
+                0.299 * c.redComponent + 0.587 * c.greenComponent + 0.114 * c.blueComponent
+            }
+            var h: CGFloat = 0, sat: CGFloat = 0, v: CGFloat = 0
+            ns.getHue(&h, saturation: &sat, brightness: &v, alpha: nil)
+            var result = ns
+            // Raised in small steps rather than solved for: the relationship runs through the hue,
+            // and a step loop is honest about that where a formula would only look precise.
+            while luminance(result) < 0.47, v < 1 || sat > 0.35 {
+                v = min(1, v + 0.04)
+                if v >= 1 { sat = max(0.35, sat - 0.05) }
+                result = NSColor(hue: h, saturation: sat, brightness: v, alpha: 1)
+                    .usingColorSpace(.sRGB) ?? result
+            }
+            return Color(nsColor: result)
+        }
+
         func colour(_ bucket: Int) -> Color {
             let n = CGFloat(max(1, count[bucket]))
             let hue = (CGFloat(bucket) + 0.5) / CGFloat(buckets)
@@ -244,7 +273,7 @@ enum CharacterPalette {
             // character's colour and visibly a mistake — the bar has to read as lit.
             let sat = max(0.45, min(1, sumSat[bucket] / n))
             let bright = max(0.62, min(1, sumBright[bucket] / n))
-            return Color(hue: Double(hue), saturation: Double(sat), brightness: Double(bright))
+            return lifted(Color(hue: Double(hue), saturation: Double(sat), brightness: Double(bright)))
         }
 
         // A second hue far enough away to read as a gradient rather than as a flat fill. Adjacent

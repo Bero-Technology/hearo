@@ -119,6 +119,14 @@ final class PillController {
         panel.collectionBehavior = Self.followsYouEverywhere
         panel.level = .screenSaver
         panel.orderFrontRegardless()
+        // Asked again once the window server has had time to composite. occlusionState reads
+        // "hidden" for a beat after ordering front even when the window is perfectly visible, so on
+        // its own it cannot tell "covered up" from "asked too early". This line existed on the other
+        // branch and was lost in a rebase — which is why the last two of these took a detour.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak panel] in
+            guard let panel, panel.isVisible else { return }
+            L("pill recheck: occlusion=\(panel.occlusionState.contains(.visible) ? "visible" : "hidden")")
+        }
         // The HUD failing to appear looked identical to the hotkey failing to fire, and neither
         // said anything. These are the four facts that separate "never asked to show" from
         // "asked, and the window server said no": whether we ran at all, where we put it, whether
