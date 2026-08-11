@@ -124,8 +124,8 @@ struct Sidekick: Equatable, Identifiable {
             z = try c.decodeIfPresent(Int.self, forKey: .z) ?? 0
             // An unknown role or motion from a newer kit becomes an inert layer rather than a
             // parse failure: the character still draws, it just moves less.
-            role = (try? c.decodeIfPresent(Role.self, forKey: .role)) as? Role ?? .decoration
-            motion = (try? c.decodeIfPresent(Motion.self, forKey: .motion)) as? Motion ?? .none
+            role = (try? c.decodeIfPresent(Role.self, forKey: .role)) ?? .decoration
+            motion = (try? c.decodeIfPresent(Motion.self, forKey: .motion)) ?? .none
             amount = try c.decodeIfPresent(Double.self, forKey: .amount) ?? 4
             stiffness = try c.decodeIfPresent(Double.self, forKey: .stiffness) ?? 90
             damping = try c.decodeIfPresent(Double.self, forKey: .damping) ?? 9

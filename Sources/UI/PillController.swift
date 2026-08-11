@@ -131,7 +131,10 @@ final class PillController {
         // said anything. These are the four facts that separate "never asked to show" from
         // "asked, and the window server said no": whether we ran at all, where we put it, whether
         // AppKit thinks it is up, and whether anything can actually see it.
-        L("pill show: frame=\(panel.frame) visible=\(panel.isVisible) occlusion=\(panel.occlusionState.contains(.visible) ? "visible" : "hidden") level=\(panel.level.rawValue)")
+        // The front app is the fifth. Twice now the answer has hinged on which application was on
+        // screen, and twice the log could not say.
+        let front = NSWorkspace.shared.frontmostApplication?.localizedName ?? "?"
+        L("pill show: frame=\(panel.frame) visible=\(panel.isVisible) occlusion=\(panel.occlusionState.contains(.visible) ? "visible" : "hidden") level=\(panel.level.rawValue) front=\(front)")
     }
 
     /// Keep the window around briefly so SwiftUI can play the removal transition.
