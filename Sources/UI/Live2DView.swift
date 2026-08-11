@@ -96,15 +96,29 @@ struct Live2DView: NSViewRepresentable {
         Bundle.main.resourceURL?.appendingPathComponent("live2d", isDirectory: true)
     }
 
-    /// The characters this machine actually has.
+    /// The characters this machine actually has, either generation.
     static func installedModels() -> [String] {
         let dir = assets.appendingPathComponent("model", isDirectory: true)
         let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
-        return names.filter {
-            FileManager.default.fileExists(
-                atPath: dir.appendingPathComponent($0).appendingPathComponent("\($0).model3.json").path
-            )
-        }.sorted()
+        return names.filter { manifest(for: $0) != nil }.sorted()
+    }
+
+    /// Cubism 3+ names its manifest `x.model3.json`; Cubism 2 names it `x.model.json`. Checked in
+    /// that order because a folder holding both is a modern model with a legacy leftover.
+    static func manifest(for model: String) -> (path: String, legacy: Bool)? {
+        let dir = assets.appendingPathComponent("model", isDirectory: true)
+            .appendingPathComponent(model, isDirectory: true)
+        let modern = dir.appendingPathComponent("\(model).model3.json")
+        if FileManager.default.fileExists(atPath: modern.path) { return (modern.path, false) }
+        let legacy = dir.appendingPathComponent("\(model).model.json")
+        if FileManager.default.fileExists(atPath: legacy.path) { return (legacy.path, true) }
+        return nil
+    }
+
+    /// Whether the Cubism 2 runtime is present. It is never downloaded by this project — see the
+    /// comment in pet.html — so a legacy model can be installed and still be unplayable.
+    static var hasLegacyRuntime: Bool {
+        FileManager.default.fileExists(atPath: assets.appendingPathComponent("lib/live2d.min.js").path)
     }
 
     static var isAvailable: Bool {
@@ -218,7 +232,8 @@ struct Live2DView: NSViewRepresentable {
     private func load(_ model: String, into web: WKWebView, coordinator: Bridge) {
         coordinator.loaded = model
         let wanted = model.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? model
-        guard let url = URL(string: "\(Self.scheme)://local/pet.html?model=\(wanted)") else { return }
+        let legacy = Self.manifest(for: model)?.legacy == true ? "&legacy=1" : ""
+        guard let url = URL(string: "\(Self.scheme)://local/pet.html?model=\(wanted)\(legacy)") else { return }
         web.load(URLRequest(url: url))
     }
 }

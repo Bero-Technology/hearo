@@ -33,6 +33,8 @@ enum CharacterImport {
     /// loads without them renders as a statue.
     private static let allowed: Set<String> = [
         "model3", "moc3", "png", "json", "motion3", "physics3", "pose3", "cdi3", "userdata3", "exp3",
+        // Cubism 2: a different mesh extension and a different set of sidecars.
+        "model", "mtn", "exp", "physics", "pose",
     ]
     private static let maxFileBytes = 32 * 1024 * 1024
     private static let maxTotalBytes = 256 * 1024 * 1024
@@ -98,7 +100,13 @@ enum CharacterImport {
         let walker = fm.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey],
                                    options: [.skipsHiddenFiles])
         while let url = walker?.nextObject() as? URL {
-            if url.lastPathComponent.lowercased().hasSuffix(".model3.json") { found.append(url) }
+            let name = url.lastPathComponent.lowercased()
+            // Both generations. A Cubism 2 model is `x.model.json`, and `.model3.json` also ends in
+            // `.model.json` if you are careless about it — hence the explicit exclusion.
+            if name.hasSuffix(".model3.json")
+                || (name.hasSuffix(".model.json") && !name.hasSuffix(".model3.json")) {
+                found.append(url)
+            }
         }
         return found.sorted { $0.path < $1.path }
     }
@@ -108,7 +116,9 @@ enum CharacterImport {
         // The model's own name, taken from its manifest rather than from the folder someone
         // happened to unzip into: `Hiyori.model3.json` is what the runtime will look for, and a
         // directory named anything else makes it unloadable.
-        let name = String(manifest.lastPathComponent.dropLast(".model3.json".count))
+        let file = manifest.lastPathComponent
+        let suffix = file.lowercased().hasSuffix(".model3.json") ? ".model3.json" : ".model.json"
+        let name = String(file.dropLast(suffix.count))
         guard !name.isEmpty else { throw Failure.notACharacter }
 
         let destination = Live2DView.assets
@@ -136,7 +146,7 @@ enum CharacterImport {
             total += size
         }
 
-        guard fm.fileExists(atPath: destination.appendingPathComponent("\(name).model3.json").path) else {
+        guard fm.fileExists(atPath: destination.appendingPathComponent("\(name)\(suffix)").path) else {
             try? fm.removeItem(at: destination)
             throw Failure.notACharacter
         }
@@ -148,7 +158,7 @@ enum CharacterImport {
     private static func suffixAllowed(_ filename: String) -> Bool {
         let lower = filename.lowercased()
         if lower.hasSuffix(".png") { return true }
-        if lower.hasSuffix(".moc3") { return true }
+        if lower.hasSuffix(".moc3") || lower.hasSuffix(".moc") { return true }
         return allowed.contains { lower.hasSuffix(".\($0).json") }
     }
 }

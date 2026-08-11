@@ -11,9 +11,47 @@
 <canvas id="stage"></canvas>
 <div id="err"></div>
 
+<!-- Cubism 4/5 core. Ships with the SDK and is fetched by Tools/fetch-live2d.sh. -->
 <script src="lib/live2dcubismcore.min.js"></script>
 <script src="lib/pixi.min.js"></script>
-<script src="lib/cubism4.min.js"></script>
+<script>
+// Which runtime to load is decided here rather than by a fixed <script> tag.
+//
+// pixi-live2d-display ships three builds: cubism2, cubism4, and a combined one. The combined build
+// looked like the obvious choice for supporting both generations — and it refuses to start at all
+// without live2d.min.js, even for a Cubism 4 model. Switching to it unconditionally broke every
+// character that already worked.
+//
+// live2d.min.js is Live2D's Cubism 2 runtime. They stopped distributing it on 2019-09-04, so every
+// copy on the web is an unofficial mirror of proprietary code and this project does not fetch it.
+// If you have obtained it yourself and put it in Live2D/lib/, the combined build is used and old
+// .moc models work; otherwise the Cubism 4 build is used and they say why they cannot.
+window.__runtimeReady = (async () => {
+  const load = (src) => new Promise((ok, no) => {
+    const tag = document.createElement('script');
+    tag.src = src;
+    tag.onload = ok;
+    tag.onerror = () => no(new Error(src));
+    document.head.appendChild(tag);
+  });
+  try {
+    await load('lib/live2d.min.js');
+    // Loaded is not the same as usable. A truncated or wrong file leaves the symbols missing, the
+    // combined build then dies on the first model — including modern ones that were working
+    // perfectly a moment ago — and the fault looks like ours. Checked with the symbols the bundle
+    // actually reaches for.
+    if (typeof Live2D === 'undefined' || typeof Live2DMotion === 'undefined') {
+      throw new Error('live2d.min.js is present but incomplete');
+    }
+    window.__cubism2 = true;
+    await load('lib/index.min.js');
+  } catch (e) {
+    window.__cubism2 = false;
+    await load('lib/cubism4.min.js');
+  }
+})();
+</script>
+
 <script>
 // Message first, stack second. The first version printed e.stack, which begins with the frames and
 // pushed the one line that says *what went wrong* off the top of the window.
@@ -27,6 +65,7 @@ window.addEventListener('unhandledrejection', (ev) => fail(ev.reason));
 
 (async () => {
   try {
+    await window.__runtimeReady;
     const app = new PIXI.Application({
       view: document.getElementById('stage'),
       // The whole point: the page must composite onto whatever is behind the window.
@@ -41,7 +80,16 @@ window.addEventListener('unhandledrejection', (ev) => fail(ev.reason));
     // Which character, passed in the URL rather than compiled in: the page is one renderer for
     // every model the machine has, and the app decides which.
     const name = new URLSearchParams(location.search).get('model') || 'Hiyori';
-    const model = await PIXI.live2d.Live2DModel.from(`model/${name}/${name}.model3.json`);
+    // Cubism 2 names its manifest `x.model.json` and its mesh `x.moc`; Cubism 3+ use `model3.json`
+    // and `moc3`. Which one this character is, is a question the folder can answer.
+    const legacy = new URLSearchParams(location.search).get('legacy') === '1';
+    if (legacy && !window.__cubism2) {
+      throw new Error('这是一个 Cubism 2 模型，需要 live2d.min.js。把它放进 Live2D/lib/ 就能用。');
+    }
+    const manifest = legacy
+      ? `model/${name}/${name}.model.json`
+      : `model/${name}/${name}.model3.json`;
+    const model = await PIXI.live2d.Live2DModel.from(manifest);
     app.stage.addChild(model);
 
     // The model ships with idle motions that animate the mouth themselves. Left running, they
