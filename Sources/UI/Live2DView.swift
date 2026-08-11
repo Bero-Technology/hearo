@@ -134,6 +134,10 @@ struct Live2DView: NSViewRepresentable {
     /// the last hour went; a message handler turns it back into a log line.
     final class Bridge: NSObject, WKScriptMessageHandler {
         var onFigureBox: ((CGRect) -> Void)?
+        /// Which character the page is currently showing. SwiftUI reuses the same WebView when the
+        /// model changes and calls updateNSView, not makeNSView — so without remembering this,
+        /// picking a different character updated nothing and the old one stayed on screen.
+        var loaded: String?
 
         func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
             if message.name == "figure", let box = message.body as? [String: Double] {
@@ -195,16 +199,26 @@ struct Live2DView: NSViewRepresentable {
         // into a web inspector.
         web.allowsMagnification = false
 
-        let wanted = model.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? model
-        if let url = URL(string: "\(Self.scheme)://local/pet.html?model=\(wanted)") {
-            web.load(URLRequest(url: url))
-        }
+        load(model, into: web, coordinator: context.coordinator)
         return web
     }
 
     func updateNSView(_ web: WKWebView, context: Context) {
+        // The character can change under a view that is being reused. Reload before anything else,
+        // or the level goes on driving the mouth of the character somebody just replaced.
+        if context.coordinator.loaded != model {
+            load(model, into: web, coordinator: context.coordinator)
+            return
+        }
         // One number crossing the bridge per frame. Anything richer belongs on the JavaScript side,
         // where it can be interpolated without a round trip.
         web.evaluateJavaScript("window.__setLevel && window.__setLevel(\(Double(level)))")
+    }
+
+    private func load(_ model: String, into web: WKWebView, coordinator: Bridge) {
+        coordinator.loaded = model
+        let wanted = model.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? model
+        guard let url = URL(string: "\(Self.scheme)://local/pet.html?model=\(wanted)") else { return }
+        web.load(URLRequest(url: url))
     }
 }

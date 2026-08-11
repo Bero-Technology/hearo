@@ -114,9 +114,28 @@ final class PetController: NSObject {
         let menu = NSMenu()
         menu.delegate = self
         container.menu = menu
-        container.onMenu = { [weak container] point in
+        // Left click opens the picker outright; right click still gets the menu. A hover-revealed
+        // handle on the pill came first and nobody could find it — a control that has to be
+        // discovered by moving the mouse over the right 26 points of a HUD that lives for one second
+        // is a control that does not exist. Clicking the character to change the character needs no
+        // discovering, and the character is only on screen while you are talking, so there is
+        // nothing else there to mis-hit.
+        container.onOpen = { [weak self] in
+            // Only while the character is actually on screen. During the climb, and after it has
+            // gone, the window is still there with nothing drawn in it — a click landing on empty
+            // air and opening a window is the definition of a mis-hit.
+            guard self?.performance.isVisible == true, self?.model.rise ?? 0 > 0.5 else { return }
+            CharacterPicker.shared.show()
+        }
+        container.onMenu = { [weak container] _ in
             guard let container else { return }
-            menu.popUp(positioning: nil, at: point, in: container)
+            // Anchored to the character, not to the pointer. The figure is 200pt tall, so popping up
+            // wherever the click landed put the same menu in a different place every time — and a
+            // menu whose position depends on where your hand happened to be is one you cannot learn
+            // to reach.
+            menu.popUp(positioning: nil,
+                       at: NSPoint(x: container.bounds.width * 0.5, y: container.bounds.height * 0.72),
+                       in: container)
         }
         container.onDragBegin = { [weak self] in self?.beginDrag() }
         container.onDragMove = { [weak self] point in self?.drag(to: point) }
@@ -367,6 +386,7 @@ extension PetController: NSMenuDelegate {
 /// up lands (A5) a left *drag* becomes the grab; a left click with no drag can keep opening this.
 private final class PetClickView: NSView {
     var onMenu: ((NSPoint) -> Void)?
+    var onOpen: (() -> Void)?
     var onDragBegin: (() -> Void)?
     var onDragMove: ((CGPoint) -> Void)?
     var onDragEnd: ((Bool) -> Void)?
@@ -402,7 +422,9 @@ private final class PetClickView: NSView {
     override func mouseUp(with event: NSEvent) {
         pressed = false
         onDragEnd?(moved)
-        if !moved { present(event) }
+        // A click that did not drag is a request to change the character; a drag was a request to
+        // move it. The two cannot both be a click.
+        if !moved { onOpen?() }
     }
 
     override func rightMouseDown(with event: NSEvent) { present(event) }

@@ -165,7 +165,14 @@ struct Waveform: View {
         Group {
             switch state {
             case .live:
-                bars(levels, tint: AnyShapeStyle(palette.gradient))
+                // Alive while listening, even in a pause. At rest every bar falls to `barWidth`,
+                // 2.5pt, with the older half faded to 30% — so a breath between sentences turned the
+                // row into a line of dots you cannot see, and silence read as "it stopped" rather
+                // than "it is listening". A slow travelling ripple says the difference. It is not a
+                // fake signal: the moment there is real level the ripple gets out of the way.
+                TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
+                    bars(breathing(levels, at: context.date), tint: AnyShapeStyle(palette.gradient))
+                }
                     .animation(Design.bars, value: levels)
             case .settling:
                 bars(levels, tint: AnyShapeStyle(Design.warm.opacity(0.55)))
@@ -199,6 +206,19 @@ struct Waveform: View {
                 }
                 .frame(width: Design.waveformWidth, height: Design.barMaxHeight)
             }
+    }
+
+    /// A small ripple that only shows through where the voice is not.
+    private func breathing(_ values: [CGFloat], at date: Date) -> [CGFloat] {
+        let now = date.timeIntervalSinceReferenceDate
+        return values.enumerated().map { index, level in
+            let phase = now * 2.1 - Double(index) * 0.45
+            let ripple = 0.13 * (0.5 + 0.5 * sin(phase))
+            // Fades out as soon as there is anything real to show, so a quiet voice is still drawn
+            // as a quiet voice rather than being propped up to the idle height.
+            let room = max(0, 1 - level * 5)
+            return max(level, CGFloat(ripple) * room)
+        }
     }
 
     private func height(_ level: CGFloat) -> CGFloat {

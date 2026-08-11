@@ -28,6 +28,13 @@ let petOnly = CommandLine.arguments.contains("--pet")
 /// `--pick` opens the character picker on its own — the window is otherwise only reachable through
 /// a menu, which makes it the one piece of UI that cannot be looked at while building it.
 let picking = CommandLine.arguments.contains("--pick")
+/// `--switch-test` cycles the character in-process, the way the picker does.
+///
+/// Editing config.json from a shell does not exercise this at all: the app holds its own copy in
+/// memory and does not watch the file, so an external edit changes nothing and proves nothing. The
+/// first attempt to verify character switching did exactly that and reported success from a code
+/// path it had never run.
+let switchTest = CommandLine.arguments.contains("--switch-test")
 /// `--palette` prints the colour sampled from every installed character and exits. A sampler that
 /// quietly returns grey looks exactly like one that is switched off, and neither is visible from
 /// the outside without this.
@@ -74,7 +81,7 @@ MainActor.assumeIsolated {
     // command line modes do neither — they render a window or write a folder and exit — so they are
     // allowed alongside the running app. Listing them one by one is how --import ended up blocked
     // by a guard written for a problem it does not have.
-    let oneShot = previewing || petOnly || picking || palette || live2dPath != nil || importPath != nil
+    let oneShot = previewing || petOnly || picking || palette || switchTest || live2dPath != nil || importPath != nil
     let others = oneShot ? [] : NSRunningApplication.runningApplications(withBundleIdentifier: AppInfo.bundleID)
         .filter { $0 != NSRunningApplication.current }
     if let existing = others.first {
@@ -153,6 +160,27 @@ MainActor.assumeIsolated {
     if picking {
         app.setActivationPolicy(.regular)
         CharacterPicker.shared.show()
+        app.run()
+        exit(0)
+    }
+    if switchTest {
+        let engine = DictationEngine()
+        PetController.shared.attach(engine)
+        PetController.shared.start(mode: .performing)
+        PetController.shared.demoLoop()
+        let models = Live2DView.installedModels().prefix(3).map { Builtin.live2dPrefix + $0 }
+        var index = 0
+        let timer = Timer(timeInterval: 5, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                guard !models.isEmpty else { return }
+                let next = models[index % models.count]
+                index += 1
+                L("switch-test: -> \(next)")
+                ConfigStore.shared.config.sidekick = next
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 22) { NSApp.terminate(nil) }
         app.run()
         exit(0)
     }
