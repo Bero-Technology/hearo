@@ -10,6 +10,10 @@ import SwiftUI
 final class PaletteStore: ObservableObject {
     static let shared = PaletteStore()
 
+    /// What the waveform paints with. Stored rather than computed on demand: `Waveform.body` reads
+    /// it on every frame, and rebuilding a gradient sixty times a second for a value that changes
+    /// only when somebody picks a different character is work done for nobody.
+    @Published private(set) var gradient: LinearGradient = Design.liveGradient
     @Published private(set) var accent: (Color, Color)?
 
     private var subscription: AnyCancellable?
@@ -25,6 +29,11 @@ final class PaletteStore: ObservableObject {
     func refresh() {
         let id = ConfigStore.shared.config.sidekick
         accent = CharacterPalette.gradient(for: id)
+        // Falling back matters: a character with no strong colour would otherwise leave the bar
+        // grey, and grey reads as disabled rather than as neutral.
+        gradient = accent.map {
+            LinearGradient(colors: [$0.0, $0.1], startPoint: .leading, endPoint: .trailing)
+        } ?? Design.liveGradient
         // Logged because "the colour looks about right" is not something anyone can check later, and
         // a sampler that quietly returns grey is indistinguishable from one that is switched off.
         if let accent {
@@ -40,11 +49,4 @@ final class PaletteStore: ObservableObject {
                       Int(ns.redComponent * 255), Int(ns.greenComponent * 255), Int(ns.blueComponent * 255))
     }
 
-    /// What the waveform should actually paint with: the character's colours when there are any,
-    /// and the app's own when there are not. Falling back matters — a character with no strong
-    /// colour would otherwise leave the bar grey, which reads as disabled rather than as neutral.
-    var gradient: LinearGradient {
-        guard let accent else { return Design.liveGradient }
-        return LinearGradient(colors: [accent.0, accent.1], startPoint: .leading, endPoint: .trailing)
-    }
 }
