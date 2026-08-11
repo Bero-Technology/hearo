@@ -546,4 +546,20 @@ check("titles are readable",
       Live2DCatalog.Entry(id: "koharu_haruto", url: URL(string: "https://x/y.zip")!).title,
       "Koharu Haruto")
 
+// The two lists do not share names, and a wrong picture is worse than none: it makes a claim about
+// what you are about to download. "Longest match" hands haru the greeter's portrait, so the rule is
+// closest length, exact first.
+let art: [String: URL] = [
+    "haru": URL(string: "https://x/haru.jpg")!,
+    "haru-greeter": URL(string: "https://x/greeter.jpg")!,
+    "momose-hiyori": URL(string: "https://x/hiyori.jpg")!,
+    "niziiro-mao": URL(string: "https://x/mao.jpg")!,
+]
+check("exact name wins", Live2DCatalog.match("haru", in: art)?.lastPathComponent ?? "nil", "haru.jpg")
+check("the greeter keeps its own", Live2DCatalog.match("haru_greeter", in: art)?.lastPathComponent ?? "nil", "greeter.jpg")
+check("a longer page slug still matches", Live2DCatalog.match("hiyori", in: art)?.lastPathComponent ?? "nil", "hiyori.jpg")
+check("underscores and hyphens are the same thing",
+      Live2DCatalog.match("mao", in: art)?.lastPathComponent ?? "nil", "mao.jpg")
+check("no match means no picture", Live2DCatalog.match("zundamon", in: art)?.lastPathComponent ?? "nil", "nil")
+
 exit(failures == 0 ? 0 : 1)

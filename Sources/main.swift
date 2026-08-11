@@ -28,6 +28,8 @@ let petOnly = CommandLine.arguments.contains("--pet")
 /// `--pick` opens the character picker on its own — the window is otherwise only reachable through
 /// a menu, which makes it the one piece of UI that cannot be looked at while building it.
 let picking = CommandLine.arguments.contains("--pick")
+/// `--store` opens the official download list on its own, so it can be looked at while it is built.
+let showingStore = CommandLine.arguments.contains("--store")
 /// `--switch-test` cycles the character in-process, the way the picker does.
 ///
 /// Editing config.json from a shell does not exercise this at all: the app holds its own copy in
@@ -85,7 +87,7 @@ MainActor.assumeIsolated {
     // command line modes do neither — they render a window or write a folder and exit — so they are
     // allowed alongside the running app. Listing them one by one is how --import ended up blocked
     // by a guard written for a problem it does not have.
-    let oneShot = previewing || petOnly || picking || palette || switchTest || downloadID != nil || live2dPath != nil || importPath != nil
+    let oneShot = previewing || petOnly || picking || showingStore || palette || switchTest || downloadID != nil || live2dPath != nil || importPath != nil
     let others = oneShot ? [] : NSRunningApplication.runningApplications(withBundleIdentifier: AppInfo.bundleID)
         .filter { $0 != NSRunningApplication.current }
     if let existing = others.first {
@@ -159,6 +161,17 @@ MainActor.assumeIsolated {
                 print("  \(name.padding(toLength: 26, withPad: " ", startingAt: 0)) 没有可用的颜色，沿用 App 自己的")
             }
         }
+        exit(0)
+    }
+    if showingStore {
+        app.setActivationPolicy(.regular)
+        let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 560),
+                             styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        panel.title = "Live2D"
+        panel.contentViewController = NSHostingController(rootView: Live2DStoreView(onClose: { NSApp.terminate(nil) }))
+        panel.center(); panel.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        app.run()
         exit(0)
     }
     if picking {

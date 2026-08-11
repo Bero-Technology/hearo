@@ -16,6 +16,8 @@ enum Live2DCatalog {
         let id: String
         /// Absolute URL of the archive.
         let url: URL
+        /// A picture of the character from Live2D's own gallery, when one could be matched.
+        var preview: URL?
         /// The name as it will appear once installed is not knowable until it is unpacked, so the
         /// catalogue's own id is what the list shows.
         var title: String {
@@ -28,6 +30,7 @@ enum Live2DCatalog {
 
     private static let script = URL(string: "https://cubism.live2d.com/sample-data/js/download.js")!
     private static let base = "https://cubism.live2d.com/sample-data/bin/"
+    private static let gallery = URL(string: "https://www.live2d.com/en/learn/sample/")!
 
     /// Everything on offer. Throws rather than returning an empty list on a network failure: "there
     /// are no characters" and "we could not ask" need different words on screen.
@@ -35,7 +38,78 @@ enum Live2DCatalog {
         var request = URLRequest(url: script)
         request.timeoutInterval = 15
         let (data, _) = try await URLSession.shared.data(for: request)
-        return parse(String(decoding: data, as: UTF8.self))
+        var entries = parse(String(decoding: data, as: UTF8.self))
+
+        // Pictures, matched in afterwards. A column of names is a list with the one thing you
+        // actually need to know left out — "Natori" and "Rice" are not descriptions of anybody.
+        // Failing to find a picture is fine and stays quiet; the download list still works.
+        if let art = try? await previews() {
+            entries = entries.map { entry in
+                var copy = entry
+                copy.preview = match(entry.id, in: art)
+                return copy
+            }
+        }
+        return entries
+    }
+
+    /// Gallery slug → picture, scraped from the page that lists the samples.
+    static func previews() async throws -> [String: URL] {
+        var request = URLRequest(url: gallery)
+        request.timeoutInterval = 15
+        let (data, _) = try await URLSession.shared.data(for: request)
+        return parsePreviews(String(decoding: data, as: UTF8.self))
+    }
+
+    static func parsePreviews(_ html: String) -> [String: URL] {
+        guard let link = try? NSRegularExpression(
+            pattern: #"<a[^>]+href="[^"]*?/sample/([a-z0-9_\-]+)/"[^>]*>(.*?)</a>"#,
+            options: [.dotMatchesLineSeparators]
+        ), let image = try? NSRegularExpression(
+            pattern: #"(?:data-src|src)="([^"]+\.(?:png|jpg|webp))""#
+        ) else { return [:] }
+
+        var found: [String: URL] = [:]
+        let full = NSRange(html.startIndex..., in: html)
+        for m in link.matches(in: html, range: full) {
+            guard let slugRange = Range(m.range(at: 1), in: html),
+                  let innerRange = Range(m.range(at: 2), in: html) else { continue }
+            let slug = String(html[slugRange])
+            guard found[slug] == nil else { continue }
+            let inner = String(html[innerRange])
+            let innerFull = NSRange(inner.startIndex..., in: inner)
+            guard let i = image.firstMatch(in: inner, range: innerFull),
+                  let urlRange = Range(i.range(at: 1), in: inner),
+                  let url = URL(string: String(inner[urlRange])) else { continue }
+            found[slug] = url
+        }
+        return found
+    }
+
+    /// Which gallery picture belongs to which download id.
+    ///
+    /// The two lists do not share names: the archive is `hiyori`, the page is `momose-hiyori`. So
+    /// they are matched by containment — and then by the *closest length*, because "longest match"
+    /// hands `haru` the picture of `haru-greeter`, which is a different character in a different
+    /// pose. A wrong picture is worse than no picture: no picture says "we do not know", a wrong one
+    /// says something false about what you are about to download.
+    static func match(_ id: String, in previews: [String: URL]) -> URL? {
+        let target = normalise(id)
+        let candidates = previews.keys.filter { slug in
+            let s = normalise(slug)
+            return s == target || s.contains(target) || target.contains(s)
+        }
+        guard !candidates.isEmpty else { return nil }
+        let best = candidates.min { a, b in
+            let na = normalise(a), nb = normalise(b)
+            if (na == target) != (nb == target) { return na == target }
+            return abs(na.count - target.count) < abs(nb.count - target.count)
+        }
+        return best.flatMap { previews[$0] }
+    }
+
+    private static func normalise(_ text: String) -> String {
+        text.lowercased().replacingOccurrences(of: "_", with: "-")
     }
 
     /// Pull `id: { models: [ { lang, url } ] }` back out of the script.

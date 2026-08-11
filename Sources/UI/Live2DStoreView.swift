@@ -42,10 +42,10 @@ struct Live2DStoreView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
-                    VStack(spacing: 2) {
-                        ForEach(entries) { entry in row(entry) }
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 12)], spacing: 12) {
+                        ForEach(entries) { entry in cell(entry) }
                     }
-                    .padding(8)
+                    .padding(12)
                 }
             }
 
@@ -55,16 +55,46 @@ struct Live2DStoreView: View {
                 .foregroundStyle(.secondary)
                 .padding(10)
         }
-        .frame(width: 420, height: 480)
+        .frame(width: 520, height: 560)
         .task { await load() }
     }
 
-    private func row(_ entry: Live2DCatalog.Entry) -> some View {
-        HStack {
-            Text(entry.title).font(.system(size: 12))
-            Spacer()
+    private func cell(_ entry: Live2DCatalog.Entry) -> some View {
+        VStack(spacing: 5) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 7)
+                    .fill(Color.primary.opacity(0.06))
+                if let preview = entry.preview {
+                    // Live2D's own gallery picture. Loaded straight from their site rather than
+                    // copied here: it is their artwork, and a cache of it is a copy we would have to
+                    // keep in step with a page we do not control.
+                    AsyncImage(url: preview) { phase in
+                        switch phase {
+                        case .success(let image):
+                            image.resizable().aspectRatio(contentMode: .fill)
+                        case .failure:
+                            Image(systemName: "photo").foregroundStyle(.secondary)
+                        default:
+                            ProgressView().controlSize(.small)
+                        }
+                    }
+                } else {
+                    // Three of the twenty-eight have no picture we could match with confidence.
+                    // Showing nothing is the honest answer; showing a *nearby* character's picture
+                    // would be a claim about what you are downloading.
+                    Image(systemName: "person.crop.square")
+                        .font(.system(size: 20))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .frame(height: 96)
+            .clipShape(RoundedRectangle(cornerRadius: 7))
+
+            Text(entry.title).font(.system(size: 11)).lineLimit(1)
+
             if done.contains(entry.id) {
-                Image(systemName: "checkmark.circle.fill").foregroundStyle(.tint)
+                Label("已装", systemImage: "checkmark").font(.system(size: 10))
+                    .foregroundStyle(.secondary)
             } else if busy.contains(entry.id) {
                 ProgressView().controlSize(.small)
             } else {
@@ -72,8 +102,6 @@ struct Live2DStoreView: View {
                     .controlSize(.small)
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
     }
 
     private func load() async {
