@@ -15,6 +15,9 @@ final class PillController {
 
     private var panel: NSPanel?
     private var hideWork: DispatchWorkItem?
+    private var handle: PillHandle?
+    private var hoverMonitor: Any?
+    private var popover: NSPopover?
     private var phaseSubscription: AnyCancellable?
 
     private let panelSize = NSSize(
@@ -83,6 +86,24 @@ final class PillController {
         let host = NSHostingView(rootView: PillContainer(engine: engine))
         host.frame = NSRect(origin: .zero, size: panelSize)
         panel.contentView = host
+
+        // At the capsule's left end, the side facing the character. Sized to a real pointer target
+        // rather than to the space available.
+        let size: CGFloat = 26
+        let handle = PillHandle(frame: NSRect(
+            x: panelSize.width / 2 - Design.pillCollapsedWidth / 2 - size + 4,
+            y: Design.panelInset + (Design.pillHeight - size) / 2,
+            width: size, height: size
+        ))
+        handle.onOpen = { [weak self] in self?.openCharacterList() }
+        handle.onHoverChange = { [weak self] hovering in
+            // Hovering keeps the HUD up. It lives for about a second after a dictation, which is not
+            // long enough to notice a control, decide to use it, and get there.
+            if hovering { self?.hideWork?.cancel() } else { self?.scheduleHide() }
+        }
+        host.addSubview(handle)
+        self.handle = handle
+        watchPointer()
         self.panel = panel
     }
 
@@ -109,8 +130,49 @@ final class PillController {
         L("pill show: frame=\(panel.frame) visible=\(panel.isVisible) occlusion=\(panel.occlusionState.contains(.visible) ? "visible" : "hidden") level=\(panel.level.rawValue)")
     }
 
+    /// Let the pointer reach the handle, and nothing else.
+    ///
+    /// The panel is click-through by default and must stay that way: it floats over whatever you are
+    /// typing into, and a HUD that swallows clicks is worse than no HUD. So mouse events are enabled
+    /// only while the pointer is inside the handle's own 26pt square — the same trick the desktop
+    /// character uses, for the same reason.
+    private func watchPointer() {
+        guard hoverMonitor == nil else { return }
+        hoverMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved]) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateHandleReach() }
+        }
+    }
+
+    private func updateHandleReach() {
+        guard let panel, let handle, panel.isVisible else { return }
+        let spot = NSPoint(x: panel.frame.minX + handle.frame.midX,
+                           y: panel.frame.minY + handle.frame.midY)
+        let inside = abs(NSEvent.mouseLocation.x - spot.x) <= handle.frame.width / 2 + 6
+            && abs(NSEvent.mouseLocation.y - spot.y) <= handle.frame.height / 2 + 6
+        // Never taken away while the list is open, or the popover loses its anchor mid-click.
+        panel.ignoresMouseEvents = !(inside || popover?.isShown == true)
+        handle.pointerMoved(inside: inside)
+    }
+
+    private func openCharacterList() {
+        guard let handle else { return }
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = NSHostingController(
+            rootView: QuickCharacterList(onImport: { [weak self] in
+                self?.popover?.performClose(nil)
+                CharacterPicker.shared.show()
+            })
+        )
+        popover.show(relativeTo: handle.bounds, of: handle, preferredEdge: .maxY)
+        self.popover = popover
+    }
+
     /// Keep the window around briefly so SwiftUI can play the removal transition.
     private func scheduleHide() {
+        // Not while somebody is using it. Pulling the window out from under an open list is the one
+        // way this control can be actively hostile.
+        guard handle?.isHovered != true, popover?.isShown != true else { return }
         hideWork?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.panel?.orderOut(nil) }
         hideWork = work
