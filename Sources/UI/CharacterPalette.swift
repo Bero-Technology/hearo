@@ -156,6 +156,34 @@ enum CharacterPalette {
         return nil
     }
 
+    /// A grey ramp taken from how light the artwork is.
+    ///
+    /// Floored well above black: the capsule it sits on is nearly black, and a dark bar on a dark
+    /// bar is not a colour choice, it is an invisible waveform. A dark character therefore gets a
+    /// light neutral rather than its own literal value — the ramp says "monochrome", which is true,
+    /// without saying "unlit", which would be useless.
+    private static func neutral(from pixels: [UInt8]) -> (Color, Color)? {
+        var sum: CGFloat = 0
+        var count = 0
+        for i in stride(from: 0, to: pixels.count, by: 4) {
+            let a = CGFloat(pixels[i + 3]) / 255
+            guard a > 0.5 else { continue }
+            let r = CGFloat(pixels[i]) / 255 / a
+            let g = CGFloat(pixels[i + 1]) / 255 / a
+            let b = CGFloat(pixels[i + 2]) / 255 / a
+            sum += 0.299 * min(1, r) + 0.587 * min(1, g) + 0.114 * min(1, b)
+            count += 1
+        }
+        guard count >= minimumSamples else { return nil }
+        let mean = sum / CGFloat(count)
+        // Light art keeps its lightness; dark art is lifted to where it can still be seen.
+        let bright = max(0.72, min(0.96, mean + 0.25))
+        return (
+            Color(hue: 0.58, saturation: 0.04, brightness: Double(bright)),
+            Color(hue: 0.58, saturation: 0.07, brightness: Double(max(0.45, bright - 0.28)))
+        )
+    }
+
     // MARK: - Sampling
 
     private static func extract(from image: CGImage) -> (Color, Color)? {
@@ -198,7 +226,13 @@ enum CharacterPalette {
             count[bucket] += 1
             counted += 1
         }
-        guard counted >= minimumSamples else { return nil }
+        // No hue survived — a white cat, a black cat, someone in a grey suit. Their colour is not
+        // amber, which is the *app's* colour; it is their own lightness. A neutral built from that
+        // still says "this is the character standing next to the bar", where falling back to the
+        // house accent says the opposite.
+        guard counted >= minimumSamples else {
+            return neutral(from: pixels)
+        }
 
         let ranked = weight.indices.sorted { weight[$0] > weight[$1] }
         guard let first = ranked.first, weight[first] > 0 else { return nil }

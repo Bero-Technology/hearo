@@ -73,7 +73,12 @@ final class Live2DThumbnails: NSObject, ObservableObject, WKScriptMessageHandler
         )
         // Off-screen but real: a zero-sized or unattached WebView never lays out, never renders, and
         // hands back a blank picture with no error to say why.
-        let web = WKWebView(frame: NSRect(x: 0, y: 0, width: 300, height: 340), configuration: config)
+        //
+        // Twice the size it looks like it needs. A WebView with no window has no backing scale
+        // factor, so it renders at 1x however good the display is — and the trimmed result came out
+        // around 140x276 for a cell that wants 296x288 on Retina. Every Live2D thumbnail was being
+        // enlarged, which is exactly what "why does this look blurry" means.
+        let web = WKWebView(frame: NSRect(x: 0, y: 0, width: 640, height: 720), configuration: config)
         web.setValue(false, forKey: "drawsBackground")
         self.web = web
 
