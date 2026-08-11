@@ -7,10 +7,36 @@ struct SettingsView: View {
     @ObservedObject private var store = ConfigStore.shared
     @ObservedObject private var installed = SidekickStore.shared
 
+    /// The picture the picker already rendered. Nothing is drawn when the chosen character is not
+    /// installed — which is also the state the toggle above is about, so an empty square here is
+    /// telling the truth rather than failing.
+    @ViewBuilder private var currentCharacterThumbnail: some View {
+        let id = store.config.sidekick
+        ZStack {
+            RoundedRectangle(cornerRadius: 5)
+                .fill(Color(red: 0.13, green: 0.13, blue: 0.15))
+            if let model = Builtin.live2dModel(of: id),
+               let image = Live2DThumbnails.shared.image(for: model) {
+                Image(nsImage: image).resizable().aspectRatio(contentMode: .fit).padding(2)
+            } else if CharacterView.exists(id) {
+                CharacterView(id: id, levels: [], height: 40, width: 34, cropped: false)
+            } else {
+                Image(systemName: "person.crop.square")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: 38, height: 46)
+    }
+
     /// A name rather than an id: `live2d:Hiyori` is what the file says, not what a person calls it.
     private var currentCharacterName: String {
         let id = store.config.sidekick
-        guard let entry = CharacterCatalog.all().first(where: { $0.id == id }) else { return "猫" }
+        guard let entry = CharacterCatalog.all().first(where: { $0.id == id }) else {
+            // No character installed, or the chosen one has been deleted. Saying so beats naming
+            // something that is not there.
+            return id.isEmpty ? "还没有角色" : "「\(id)」找不到了"
+        }
         return "\(entry.name)（\(entry.kind)）"
     }
     @State private var keyCheck: WelcomeView.KeyCheck = .idle
@@ -267,6 +293,10 @@ struct SettingsView: View {
                     ))
 
                     HStack(spacing: 10) {
+                        // The character, not the word for it. Everywhere else in this app learned
+                        // the same lesson — a name is not a description, and "Wanko" tells you
+                        // nothing about the dog in the bowl.
+                        currentCharacterThumbnail
                         Text(currentCharacterName)
                             .font(.system(size: 13, weight: .medium))
                         Button("挑一个…") { CharacterPicker.shared.show() }
