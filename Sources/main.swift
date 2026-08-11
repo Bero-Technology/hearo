@@ -164,6 +164,9 @@ MainActor.assumeIsolated {
         exit(0)
     }
     if switchTest {
+        // Touched so its subscription exists: it is created lazily by the first Waveform, and this
+        // mode has no waveform. Without this the test proves nothing about the palette.
+        _ = PaletteStore.shared
         let engine = DictationEngine()
         PetController.shared.attach(engine)
         PetController.shared.start(mode: .performing)

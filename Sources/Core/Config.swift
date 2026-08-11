@@ -125,12 +125,16 @@ enum KeyNames {
 /// Characters that ship in the app, addressed through the same `sidekick` field an installed kit
 /// uses. Reserved ids rather than a separate setting: "which character" stays one question with one
 /// answer, and a kit can never be shadowed by a built-in because installed kits are matched first.
+/// How a character is named in `config.sidekick`.
+///
+/// There are no drawn-in-code characters any more. Two shipped for a while — a cat and a girl built
+/// out of `Canvas` shapes — and they were the wrong kind of thing: a HUD character sits next to real
+/// artwork all day, and primitives assembled by a programmer lose that comparison every time. A
+/// format with no characters is better than a format with bad ones, because the empty state sends
+/// people to `fetch-live2d.sh` while the bad one just looks like the product.
 enum Builtin {
-    /// The default. Empty string so an untouched config already means "the cat".
-    static let cat = ""
-    static let girl = "builtin.girl"
-    /// A Cubism model, by folder name: `live2d:Hiyori`. Prefixed rather than given its own setting
-    /// so "which character" stays one question with one answer, however the character is drawn.
+    /// A Cubism model, by folder name: `live2d:Hiyori`. Prefixed so "which character" stays one
+    /// question with one answer, however the character happens to be drawn.
     static let live2dPrefix = "live2d:"
 
     static func live2dModel(of id: String) -> String? {

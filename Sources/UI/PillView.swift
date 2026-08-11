@@ -47,7 +47,9 @@ struct PillView: View {
         .shadow(color: .black.opacity(0.38), radius: 10, y: 3)
     }
 
-    private var usesAvatar: Bool { store.config.pillStyle == .avatar }
+    private var usesAvatar: Bool {
+        store.config.pillStyle == .avatar && CharacterView.exists(store.config.sidekick)
+    }
 
     /// In avatar mode the character *is* the "I am listening" readout, so a capsule with the
     /// waveform taken out of it is a nub of frosted glass parked under the character for no reason.

@@ -31,14 +31,21 @@ struct CharacterView: View {
             Live2DView(model: model, level: levels.last ?? 0, onFigureBox: onFigureBox)
         } else if let kit = installed.kits.first(where: { $0.id == id }) {
             SidekickView(kit: kit, levels: levels, height: height, width: width, cropped: cropped)
-        } else if id == Builtin.girl {
-            DrawnSidekick(levels: levels, height: height)
-        } else {
-            // Also the fallback for an id naming something no longer installed. Falling back to a
-            // character rather than to nothing matters: an empty pill reads as a broken app, and
-            // the actual fault — a kit that was deleted — is invisible either way.
-            DrawnCat(levels: levels, height: height)
         }
+        // Nothing otherwise, and nothing is the right answer. The id names a character that is not
+        // installed — deleted, or never there — and the callers all treat "no character" as "do not
+        // show a character", which is honest. Drawing a stand-in would hide the fault and put a
+        // shape on someone's desktop that they did not choose.
+    }
+
+    /// Whether this id resolves to something drawable. Callers use it to decide whether to put a
+    /// window on screen at all.
+    @MainActor
+    static func exists(_ id: String) -> Bool {
+        if let model = Builtin.live2dModel(of: id) {
+            return Live2DView.isAvailable && Live2DView.installedModels().contains(model)
+        }
+        return SidekickStore.shared.kits.contains { $0.id == id }
     }
 }
 
@@ -54,11 +61,7 @@ enum CharacterCatalog {
 
     @MainActor
     static func all() -> [Entry] {
-        var entries = [
-            Entry(id: Builtin.cat, name: "猫", kind: "内置"),
-            Entry(id: Builtin.girl, name: "女孩", kind: "内置"),
-        ]
-        entries += Live2DView.installedModels().map {
+        var entries = Live2DView.installedModels().map {
             Entry(id: Builtin.live2dPrefix + $0, name: $0, kind: "Live2D")
         }
         entries += SidekickStore.shared.kits.map {

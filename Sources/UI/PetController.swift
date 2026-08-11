@@ -62,6 +62,14 @@ final class PetController: NSObject {
         switch phase {
         case .connecting, .listening:
             guard ConfigStore.shared.config.showPet else { return }
+            // Nothing to show is a reason not to open a window. With the drawn built-ins gone, an
+            // empty `sidekick` — or one naming a character that has been deleted — resolves to no
+            // character at all, and a transparent 138pt rectangle appearing next to the pill would
+            // be the app looking broken rather than the setting looking unset.
+            guard CharacterView.exists(ConfigStore.shared.config.sidekick) else {
+                L("desktop pet: no character installed, staying down")
+                return
+            }
             if !isRunning { start() }
             performance.cue(.begin)
         case .done, .failed:

@@ -77,8 +77,6 @@ private struct PreviewContent: View {
                     Group {
                         if let kit {
                             SidekickView(kit: kit, levels: levels, height: Design.pillHeight * 2.2)
-                        } else {
-                            DrawnCat(levels: levels, height: Design.pillHeight * 2.2)
                         }
                     }
                 }

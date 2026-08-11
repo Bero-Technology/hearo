@@ -156,7 +156,11 @@ private struct PillContainer: View {
                 // keeps owning information (waveform, result), the character owns personality. It
                 // also means moving or resizing one never touches the other.
                 VStack(spacing: 5) {
-                    if store.config.pillStyle == .avatar { character }
+                    // Falls back to the waveform when the chosen character is not installed: the
+                    // capsule collapses in avatar mode, so a missing character would leave the HUD
+                    // showing nothing at all.
+                    if store.config.pillStyle == .avatar,
+                       CharacterView.exists(store.config.sidekick) { character }
                     PillView(engine: engine)
                 }
                 .transition(.asymmetric(

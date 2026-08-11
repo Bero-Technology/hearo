@@ -23,11 +23,17 @@ final class PaletteStore: ObservableObject {
         subscription = ConfigStore.shared.$config
             .map(\.sidekick)
             .removeDuplicates()
-            .sink { [weak self] _ in self?.refresh() }
+            // The id comes from the publisher, not from reading the store back.
+            //
+            // @Published fires in willSet: inside this closure `ConfigStore.shared.config.sidekick`
+            // is still the *previous* character. Re-reading it meant the waveform always wore the
+            // colours of the character you had before this one — one selection behind, for ever.
+            .sink { [weak self] id in self?.refresh(for: id) }
     }
 
-    func refresh() {
-        let id = ConfigStore.shared.config.sidekick
+    func refresh() { refresh(for: ConfigStore.shared.config.sidekick) }
+
+    func refresh(for id: String) {
         accent = CharacterPalette.gradient(for: id)
         // Falling back matters: a character with no strong colour would otherwise leave the bar
         // grey, and grey reads as disabled rather than as neutral.

@@ -33,7 +33,6 @@ enum CharacterPalette {
     /// nothing once — but it was being paid again on every launch for an answer that cannot have
     /// changed, and "cheap" is not the same as "free enough to repeat for ever".
     static func gradient(for id: String) -> (Color, Color)? {
-        if let stated = builtinGradient(for: id) { return stated }
         switch Cache.read(id) {
         case .colours(let a, let b): return (a, b)
         case .noColour: return nil
@@ -55,7 +54,6 @@ enum CharacterPalette {
         var done = 0, skipped = 0, pending = 0
         for entry in CharacterCatalog.all() {
             if case .unknown = Cache.read(entry.id) {} else { skipped += 1; continue }
-            if builtinGradient(for: entry.id) != nil { skipped += 1; continue }
             if let model = Builtin.live2dModel(of: entry.id),
                Live2DThumbnails.shared.image(for: model) == nil {
                 pending += 1
@@ -155,23 +153,7 @@ enum CharacterPalette {
             let url = kit.directory.appendingPathComponent(layer.file)
             return NSImage(contentsOf: url)?.cgImage(forProposedRect: nil, context: nil, hints: nil)
         }
-        // The drawn characters have no file to sample. They are also the two whose palettes are
-        // already known exactly, being written in Swift a few files away — reading them off a
-        // rendered bitmap would be a worse answer arrived at with more work.
         return nil
-    }
-
-    /// The built-ins, stated rather than measured.
-    private static func builtinGradient(for id: String) -> (Color, Color)? {
-        switch id {
-        case Builtin.cat:
-            // The Bengal's aqua eyes and its silver coat — the two things the drawing is about.
-            return (Color(red: 0.35, green: 0.78, blue: 0.79), Color(red: 0.71, green: 0.73, blue: 0.77))
-        default:
-            // The drawn girl was coloured from the app's own palette in the first place, so there is
-            // nothing to borrow: the answer is the default, and saying so beats computing it.
-            return nil
-        }
     }
 
     // MARK: - Sampling
