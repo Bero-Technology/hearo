@@ -7,9 +7,9 @@ import CoreAudio
 /// Two halves, both deliberately free of new permissions:
 ///
 ///   1. **Is anything actually playing?** CoreAudio names the processes currently driving an
-///      output device (macOS 14.4+), and older systems get the coarser "is the default output
-///      device running at all". Asked *before* the mic opens: with a headset the input and the
-///      output are one device, so our own recording would otherwise read as playback.
+///      output device (macOS 14.4+); before that, nothing usable, so nothing is pressed. Asked
+///      *before* the mic opens: with a headset the input and the output are one device, so our
+///      own recording would otherwise read as playback.
 ///   2. **Pause it** with the play/pause media key rather than AppleScript. One synthetic key
 ///      covers Music, Spotify, browsers, IINA, VLC and every podcast app at once, where Apple
 ///      Events would mean an authorisation dialog per app — popped mid-dictation — and still
@@ -18,6 +18,19 @@ import CoreAudio
 /// That key is a *toggle*, which is the whole reason step 1 exists: pressing it blind would
 /// start playing music nobody asked for. For the same reason the resume press only happens if
 /// we were the ones who paused.
+///
+/// **Off by default, because step 1 cannot actually be answered.** The comment below already
+/// admitted the weak case — an app that keeps its stream open after you pause it still counts as
+/// playing — and in practice that is not an edge case, it is Tuesday: Discord's renderer holds an
+/// output stream open all day while completely silent, so `playingSource()` said yes to every
+/// single dictation on this machine.
+///
+/// The deeper fault is that the evidence and the action are about different apps. We ask *who has
+/// an output stream* and then send a key that lands on *whoever owns Now Playing*. Those are
+/// allowed to differ, and when they do the result is not "nothing happens" — it is the paused
+/// video on the page you were recording starting to play. Nothing public reports the Now Playing
+/// app; the private framework that does is exactly the kind of switch this project does not
+/// throw. So the feature stays, and stays opt-in, with the failure named on the setting.
 @MainActor
 final class MediaPauser {
     static let shared = MediaPauser()
@@ -53,20 +66,24 @@ final class MediaPauser {
 enum AudioOutput {
     /// A description of something currently playing, or nil if the machine is quiet.
     ///
-    /// The answer is a best effort by design: CoreAudio reports who is *running* an output
-    /// stream, not who is producing sound, so an app that keeps its stream open for a few
-    /// seconds after you pause it still counts as playing. Sending a play/pause to an app that
-    /// was already paused is the one wrong turn this can take, and it costs a keypress to undo.
+    /// CoreAudio reports who is *running* an output stream, not who is producing sound. That gap
+    /// is the whole problem: Discord's renderer runs one all day in silence, so this returns a
+    /// name every time and the caller presses a global toggle it should not have pressed.
+    ///
+    /// The device-level fallback that used to sit here is gone. "Some process is running output on
+    /// the default device" is true on almost any machine with a chat app or a browser open, so on
+    /// macOS before 14.4 it amounted to pressing play/pause unconditionally. Returning nil — "I
+    /// cannot tell, so do nothing" — is the better failure: a dictation over your music is a worse
+    /// recording, a dictation that started a video is a ruined one.
     static func playingSource() -> String? {
-        if let byProcess = playingProcess() { return byProcess }
-        return defaultOutputIsRunning() ? "output device" : nil
+        playingProcess()
     }
 
     private static let system = AudioObjectID(kAudioObjectSystemObject)
 
     /// The bundle id of the first process found driving an output stream. nil means either
-    /// "nothing is playing" or "this OS cannot tell us" — the caller cannot distinguish, which
-    /// is why the device-level check runs after it either way.
+    /// "nothing is playing" or "this OS cannot tell us"; the caller cannot distinguish, and
+    /// treats both as a reason to keep its hands off the keyboard.
     private static func playingProcess() -> String? {
         guard #available(macOS 14.4, *) else { return nil }
         var list = address(kAudioHardwarePropertyProcessObjectList)
@@ -106,24 +123,6 @@ enum AudioOutput {
         guard status == noErr, let value else { return nil }
         let id = value.takeRetainedValue() as String
         return id.isEmpty ? nil : id
-    }
-
-    /// True while some process is running output on the default device. Coarser than the
-    /// per-process answer above and blind to which app it is, but it works back to macOS 14.0.
-    private static func defaultOutputIsRunning() -> Bool {
-        var property = address(kAudioHardwarePropertyDefaultOutputDevice)
-        var device = AudioDeviceID(kAudioObjectUnknown)
-        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
-        guard AudioObjectGetPropertyData(system, &property, 0, nil, &size, &device) == noErr,
-              device != AudioObjectID(kAudioObjectUnknown) else { return false }
-
-        var running = address(kAudioDevicePropertyDeviceIsRunningSomewhere)
-        var flag: UInt32 = 0
-        size = UInt32(MemoryLayout<UInt32>.size)
-        guard AudioObjectGetPropertyData(device, &running, 0, nil, &size, &flag) == noErr else {
-            return false
-        }
-        return flag != 0
     }
 
     private static func address(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {

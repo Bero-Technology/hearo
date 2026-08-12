@@ -243,7 +243,14 @@ struct AppConfig: Codable, Equatable {
     var showDockIcon = false
     /// Tap the play/pause key when a dictation starts if something is playing, and again when it
     /// ends. Needs Accessibility, same as inserting text does.
-    var pauseMediaWhileDictating = true
+    ///
+    /// Off by default, and the reason is worth keeping: nothing public can answer "is the user
+    /// listening to something". CoreAudio answers "which process has an output stream running",
+    /// and a chat app holds one open all day while silent — so on a machine with Discord or Slack
+    /// running, every dictation fires. The key is global, so it lands on whatever owns Now
+    /// Playing, which is not the process we detected. That combination *starts* the paused video
+    /// on the page you were about to record. See MediaPauser.
+    var pauseMediaWhileDictating = false
 
     /// Legacy plain list, migrated into VocabularyStore on first launch and then left empty.
     var vocabulary: [String] = []

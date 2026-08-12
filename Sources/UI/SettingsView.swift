@@ -395,7 +395,7 @@ struct SettingsView: View {
                         get: { store.config.pauseMediaWhileDictating },
                         set: { store.config.pauseMediaWhileDictating = $0 }
                     ))
-                    caption("只在确实有东西在响的时候按一下播放/暂停键，说完再按回来。Music、Spotify、浏览器里的视频、播客都吃这个键。需要辅助功能权限。")
+                    caption("按一下播放/暂停键，说完再按回来。默认关：「有没有东西在响」这件事问不准——Discord、Slack 这类 App 整天占着音频输出，看上去就是在放。而这个键是全局的，落在系统认定的「正在播放」上，可能正是你网页里那个暂停着的视频，于是它开始播。需要辅助功能权限。")
                     Toggle("开机自动启动", isOn: Binding(
                         get: { store.config.launchAtLogin },
                         set: { store.config.launchAtLogin = $0; LoginItem.set(enabled: $0) }
