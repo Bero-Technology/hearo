@@ -11,10 +11,11 @@ struct WelcomeView: View {
     var onFinish: () -> Void
 
     @ObservedObject private var store = ConfigStore.shared
+    /// Live rather than a snapshot: onboarding's whole job is to show the ticks turning green
+    /// as you grant things, and this window outlives every `onAppear`.
+    @ObservedObject private var permissions = Permissions.shared
     @State private var draftKey = ""
     @State private var check: KeyCheck = .idle
-    @State private var trusted = TextInjector.isTrusted
-    @State private var micGranted = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
 
     enum KeyCheck: Equatable {
         case idle, checking, ok
@@ -39,6 +40,7 @@ struct WelcomeView: View {
         .frame(width: 520, height: 600)
         .background(Color(nsColor: .windowBackgroundColor))
         .onAppear {
+            permissions.refresh()
             draftKey = store.apiKey
             if !draftKey.isEmpty { check = .ok }
         }
@@ -105,16 +107,18 @@ struct WelcomeView: View {
     }
 
     private var permissionStep: some View {
-        step(number: 2, title: "两个权限", done: micGranted && trusted) {
+        step(number: 2, title: "两个权限", done: permissions.microphone && permissions.accessibility) {
             VStack(alignment: .leading, spacing: 10) {
                 PermissionRow(
-                    granted: micGranted, title: "麦克风",
-                    detail: micGranted ? "已授权" : "必须给，否则录不了音",
+                    granted: permissions.microphone, title: "麦克风",
+                    detail: permissions.microphone ? "已授权" : "必须给，否则录不了音",
                     onFix: requestMic
                 )
                 PermissionRow(
-                    granted: trusted, title: "辅助功能",
-                    detail: trusted ? "已授权，转写会自动插入光标处" : "不给也能用，文字会停在剪贴板等你 ⌘V",
+                    granted: permissions.accessibility, title: "辅助功能",
+                    detail: permissions.accessibility
+                        ? "已授权，转写会自动插入光标处"
+                        : "不给也能用，文字会停在剪贴板等你 ⌘V",
                     onFix: TextInjector.openAccessibilitySettings
                 )
             }
@@ -208,7 +212,7 @@ struct WelcomeView: View {
     private func requestMic() {
         AVCaptureDevice.requestAccess(for: .audio) { granted in
             DispatchQueue.main.async {
-                micGranted = granted
+                MainActor.assumeIsolated { Permissions.shared.refresh() }
                 if !granted {
                     NSWorkspace.shared.open(
                         URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!

@@ -10,5 +10,6 @@ mkdir -p build
 swiftc -target "$(uname -m)-apple-macos14.0" \
   -framework AppKit -framework SwiftUI -framework AVFoundation \
   -framework Carbon -framework ApplicationServices -framework Security \
+  -framework CoreAudio \
   $SOURCES Tools/selftest/main.swift -o build/selftest
 exec ./build/selftest

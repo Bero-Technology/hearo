@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- Notarization requires the hardened runtime, and the hardened runtime denies the
+       microphone unless it is asked for here. Without this entitlement a notarized build
+       launches fine and then records silence, which is the worst possible failure mode.
+
+       Nothing else is needed: the Accessibility API and CGEvent posting are gated by TCC
+       rather than by entitlements, and the keychain item is a plain generic password in the
+       login keychain, not an access group. -->
+  <key>com.apple.security.device.audio-input</key>
+  <true/>
+</dict>
+</plist>

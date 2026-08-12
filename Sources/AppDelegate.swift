@@ -54,8 +54,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             .sink { [weak self] _ in self?.openVocabulary() }
             .store(in: &subscriptions)
 
+        // A transcript that could not be inserted is a dead end unless someone says why.
+        NotificationCenter.default.publisher(for: .hearoAccessibilityBlocked)
+            .sink { [weak self] _ in self?.openSettings() }
+            .store(in: &subscriptions)
+
         applyDockIcon(ConfigStore.shared.config.showDockIcon)
         LoginItem.set(enabled: ConfigStore.shared.config.launchAtLogin)
+        Permissions.shared.startWatching()
 
         // Deliberately *not* prompting for Accessibility here. macOS's own dialog ("Open System
         // Settings" / "Deny") on every launch is a modal the user did not ask for, about a
@@ -80,6 +86,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Config writes are debounced; quitting inside that window must not lose the change the
         // user just watched themselves make.
         ConfigStore.shared.flushPendingSave()
+        // Quitting mid-dictation must not leave your music paused with nothing left running to
+        // start it again.
+        MediaPauser.shared.resumeIfPaused()
     }
 
     /// `open -a Hearo`, or a click on the Dock icon, opens settings.
@@ -368,9 +377,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else {
             add(to: menu, title: "开始听写", action: #selector(startDictation))
         }
+        // Two different things to say, and the bad news comes first: a hotkey another app already
+        // owns makes this whole app look broken and silent, so it is said here rather than only in
+        // a settings window nobody has a reason to open.
         let holds = ConfigStore.shared.config.fnHoldToTalk && ConfigStore.shared.config.hotkey.usesFn
-        let hint = NSMenuItem(title: holds ? "按住 fn 说话 · \(hotkey) 免手持" : "按住 \(hotkey) 说话",
-                              action: nil, keyEquivalent: "")
+        let title: String
+        if !HotkeyManager.shared.isRegistered {
+            title = "⚠︎ \(hotkey) 被别的 App 占用了 —— 到设置里换一个"
+        } else {
+            title = holds ? "按住 fn 说话 · \(hotkey) 免手持" : "按住 \(hotkey) 说话"
+        }
+        let hint = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         hint.isEnabled = false
         menu.addItem(hint)
 

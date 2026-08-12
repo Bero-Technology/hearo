@@ -26,23 +26,6 @@ enum SecretStore {
         AppInfo.supportDir.appendingPathComponent("credentials.json")
     }
 
-    /// True when this binary is signed with an actual certificate rather than ad-hoc.
-    static let isSigned: Bool = {
-        var code: SecCode?
-        guard SecCodeCopySelf([], &code) == errSecSuccess, let code else { return false }
-        var info: CFDictionary?
-        let status = SecCodeCopySigningInformation(
-            unsafeBitCast(code, to: SecStaticCode.self),
-            SecCSFlags(rawValue: kSecCSSigningInformation),
-            &info
-        )
-        guard status == errSecSuccess,
-              let dictionary = info as? [String: Any] else { return false }
-        // Ad-hoc signatures carry no certificate chain; a real identity always does.
-        let certificates = dictionary[kSecCodeInfoCertificates as String] as? [Any] ?? []
-        return !certificates.isEmpty
-    }()
-
     /// Deliberately false, and not because the keychain is the wrong place for a secret.
     ///
     /// A stable signing certificate fixes TCC — Accessibility and microphone grants now survive
@@ -137,7 +120,7 @@ enum SecretStore {
         if let fromFile = readFile(), !fromFile.isEmpty { return fromFile }
         // One probe, to carry a key left in the keychain by an earlier build over to the file.
         // Only from a signed build: an ad-hoc one blocks on a modal nobody asked for, forever.
-        guard isSigned else { return nil }
+        guard CodeSignature.hasCertificate else { return nil }
         for service in [AppInfo.bundleID] + AppInfo.previousBundleIDs {
             if case .value(let key) = readKeychainDetailed(service: service), !key.isEmpty {
                 L("adopted the API key from the \(service) keychain item")

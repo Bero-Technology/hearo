@@ -19,55 +19,127 @@ Mac 上按住一个键说话，松手，文字落在光标处。转写走 Soniox
 
 ## 装
 
-### 自己编（最省事，也不会被 Gatekeeper 拦）
+### 一行装完
 
 ```bash
-git clone <repo> hearo && cd hearo
-./build.sh --install        # 编译 + 装到 /Applications + 启动
+curl -fsSL https://raw.githubusercontent.com/Henry8772/hearo/main/install.sh | bash
 ```
 
-只需要 Xcode Command Line Tools（`xcode-select --install`），不需要完整 Xcode、
-不需要 Xcode 工程文件、不需要任何包管理器。macOS 14+。
+在你自己机器上编译，装进 `/Applications`，启动。只需要 Xcode Command Line Tools
+（脚本会检查，缺了就帮你唤起安装），不需要完整 Xcode、不需要工程文件、不需要包管理器。macOS 14+。
+再跑一次就是更新。
 
-本机编出来的 app 没有 quarantine 属性，双击就能开。
+**本机编出来的 app 没有 quarantine 属性，Gatekeeper 全程不参与** —— 没有「已损坏」弹窗，
+不用去系统设置点「仍要打开」。这是免签名场景下唯一真正零摩擦的路径。
 
 ### 下载现成的
 
-从 Releases 下 `Hearo-<version>-macos.zip`（CI 用 macOS runner 构建，arm64 + x86_64 通用二进制）。
+Releases 里有两个文件，都是 arm64 + x86_64 通用二进制：
 
-解压后**必须先去掉隔离属性**，否则 macOS 会说「已损坏」：
+| | |
+| --- | --- |
+| `Hearo-<version>.pkg` | 双击装进 `/Applications`，推荐 |
+| `Hearo-<version>-macos.zip` | 想自己决定放哪儿 |
+
+CI 在配了签名 secret 的情况下会出 **Developer ID 签名 + 公证 + stapled** 的包，双击就装，
+没有任何警告。没配 secret 时只出 zip，那种 zip 下载后需要：
 
 ```bash
 xattr -dr com.apple.quarantine ~/Downloads/Hearo.app
-mv ~/Downloads/Hearo.app /Applications/
 ```
 
-这不是这个 app 的问题 —— 任何从网上下载、没有花 99 美元买 Apple Developer ID 做公证
-（notarization）的 app 都是这个待遇。想去掉这一步只有一条路：拿 Developer ID 签名 + 公证，
-在 CI 里加 `xcrun notarytool submit` 即可，代码不用动。
+注意 **macOS 15 开始，右键 →「打开」这个绕过方式已经被砍了** —— 未公证的 app 只能去
+系统设置 → 隐私与安全性 → 「仍要打开」。所以要么公证，要么走上面那条本地编译的路。
 
-顺带一提，**签名不只是为了 Gatekeeper**：ad-hoc 签名每次重编译代码哈希都变，macOS 的
-权限记录（麦克风、辅助功能）和钥匙串 ACL 都认这个哈希。稳定的 Developer ID 签名才能让
-授权在版本更新之间保留下来。
+### 自己编（开发用）
 
-如果你经常改代码、烦透了每次重装都要重新授权：用一张**自签名的代码签名证书**就够了，
-不用花那 99 美元。跑一次：
+```bash
+git clone https://github.com/Henry8772/hearo.git && cd hearo
+./build.sh --install     # 编译 + 装到 /Applications + 启动
+./build.sh --universal   # arm64 + x86_64
+./test.sh                # 纯逻辑自测
+```
+
+`build.sh` 会自己找签名身份：先看 `setup-signing.sh` 生成的自签名证书，再看 Developer ID，
+都没有就 ad-hoc。**三种情况下权限都不会因为重编译而掉**（下面细说）。`CODESIGN_IDENTITY=-`
+可以强制 ad-hoc。
+
+### 授权老是掉？跑一次这个
+
+ad-hoc 签名的 designated requirement 里带代码哈希，而 macOS 的权限记录认的就是它——所以
+每次重编译在系统看来都是另一个 App。ad-hoc 那条路现在会把 requirement 钉死在 bundle ID 上，
+够用；但真证书更严一格，它的 requirement 是「bundle ID + 这张证书」，别的东西冒充不了。
+
+不用花那 99 美元，一张自签名的代码签名证书就够：
 
 ```bash
 ./Tools/setup-signing.sh
 ```
 
-它生成证书、导进登录钥匙串、标记为受信任（这一步会弹一次系统密码框——自签名证书没有
-第三方替它背书，背书的人是你）。之后 `./build.sh` 会自己找到它，不用记着 export 变量。
-手上已经有 Developer ID 的话，`CODESIGN_IDENTITY="你的证书名" ./build.sh` 依然有效。
+它生成证书、导进登录钥匙串、标记为受信任（这一步会弹一次系统密码框——自签名证书没有第三方
+替它背书，背书的人是你）。之后 `./build.sh` 会自己找到它。
 
-自签名证书给出的 designated requirement 是「bundle ID + 这张证书」，不含代码哈希，
-所以重编译之后权限还在。它不解决 Gatekeeper（别人下载仍然要 `xattr`），只解决你自己的授权反复掉。
+它不解决 Gatekeeper（别人下载仍然要 `xattr`），只解决你自己的授权反复掉。
+
+### 出发布包
+
+```bash
+./release.sh                # 通用二进制 + Developer ID 签名 + 公证 + stapled pkg/zip
+./release.sh --no-notarize  # 只签名，跳过往苹果跑一趟
+```
+
+需要钥匙串里有 **两张**证书（是两张，不是一张）：`Developer ID Application` 签 app，
+`Developer ID Installer` 签 pkg。公证凭据一次性存进钥匙串，别写进脚本、别放环境变量：
+
+```bash
+xcrun notarytool store-credentials hearo-notary \
+  --apple-id 你的AppleID --team-id 你的TeamID --password 你的app专用密码
+```
+
+app 专用密码在 appleid.apple.com 生成。CI 走 App Store Connect API key，见下面。
 
 ## 权限
 
 - **麦克风** —— 必须，第一次启动会问。
-- **辅助功能** —— 用来合成 ⌘V 把文字送进当前 App。不给也能用，文字会停在剪贴板等你自己按 ⌘V。
+- **辅助功能** —— 用来把文字送进当前 App（先试着直接写进输入框，不行就合成 ⌘V），也是「读窗口」
+  和「学修改」两个功能的前提。合成媒体键也算发事件，所以「说话时暂停音乐」同样要它。
+  不给也能用，文字会停在剪贴板等你自己按 ⌘V。
+
+**授权不会因为更新或重编译而掉。** 这句话是要花力气才能成立的，值得解释一下为什么。
+
+macOS 把每一条权限记录（辅助功能、麦克风）和钥匙串 ACL 都钉在 app 的
+**designated requirement** 上。ad-hoc 签名如果不管它，designated requirement 就是**代码哈希**：
+
+```
+$ codesign -d -r- Hearo.app
+designated => cdhash H"a255fe6d31ae147f…"
+```
+
+于是每编译一次、每更新一个版本，代码哈希都变，旧授权全部作废 —— 而**路径和 bundle ID 没变**，
+所以系统设置 → 隐私与安全性 → 辅助功能里那一条还在、还是勾着的。你看到「我给了权限」，
+app 看到 `AXIsProcessTrusted() == false`，两边都没说谎，只是在说不同的构建。
+症状是听写完只显示「缺辅助功能权限 · 已复制」，文字进不了光标处。
+
+所以 `build.sh` 明确把 requirement 钉在 bundle ID 上：
+
+```bash
+codesign --sign - -r='designated => identifier "com.henryzhang.hearo"' Hearo.app
+```
+
+实测两个代码哈希不同的构建：`identifier "…"` 满足，`cdhash H"…"` 不满足 —— 前者正是
+重编译之后授权还在的原因。有 Developer ID 证书时不需要这一手，证书自带的 requirement
+是「bundle ID + 这张证书」，同样稳定，而且不像 identifier 那样能被任何声称同一个 bundle ID
+的东西满足。CI 里有一条检查专门盯着这个：requirement 里一旦重新出现 `cdhash` 就直接 fail，
+免得哪天悄悄把所有用户的授权清一遍。
+
+如果你手上还有一个**旧版本留下的**、钉在代码哈希上的授权记录，它已经不可能生效了，删掉重来：
+
+```bash
+tccutil reset Accessibility com.henryzhang.hearo
+```
+
+`./build.sh --install` 会自己检测这种情况（读被替换掉那个 app 的 requirement，
+里面有 `cdhash` 就说明是旧制度）并顺手清掉，你一般不用手动跑。
 
 ## Soniox Key 怎么放
 
@@ -287,6 +359,25 @@ Raycast / Keyboard Maestro / Stream Deck 都能这样调。
 /usr/bin/log show --predicate 'subsystem == "com.henryzhang.hearo"' --last 5m --style compact
 ```
 
+### CI 里配签名
+
+不配这些 secret，CI 照常跑、照常出 zip，只是那个 zip 用户下载后要自己 `xattr`。
+配上之后，打 tag 出来的就是签名 + 公证 + stapled 的 pkg 和 zip，代码一行不用改。
+
+| Secret | 是什么 |
+| --- | --- |
+| `MACOS_CERTIFICATES_P12` | 一个 `.p12` 的 base64，里面装着 Developer ID **Application** 和 **Installer** 两张证书 |
+| `MACOS_CERTIFICATES_PASSWORD` | 导出那个 `.p12` 时设的密码 |
+| `NOTARY_KEY_P8` | App Store Connect API key（`.p8` 文件）的 base64 |
+| `NOTARY_KEY_ID` | 那把 key 的 Key ID |
+| `NOTARY_ISSUER_ID` | App Store Connect 的 Issuer ID（一个 UUID） |
+
+导出证书：钥匙串访问里同时选中两张证书 → 右键「导出 2 项」→ `.p12`，然后
+`base64 -i certs.p12 | pbcopy`。API key 在 App Store Connect → 用户和访问 → 集成 → App Store Connect API
+里建，角色给 Developer 就够，`.p8` 只能下载一次。
+
+CI 用 API key 而不是 app 专用密码，因为 key 可以单独吊销，不牵动你的 Apple ID。
+
 ## 设计上的几个决定
 
 **先开麦，再连网。** 热键按下的瞬间麦克风就开始录，WebSocket 并行连接，连上之前的音频
@@ -304,6 +395,18 @@ Released 事件（按住说话靠的就是这个），而且零权限 —— 所
 功能权限（本来插入文字也要），而且必须把这一下按键**吞掉**，否则按住 fn+空格 会往你正在
 听写的输入框里灌一串空格。tap 只读每个事件的 keycode 和修饰键来判断「是不是我这一组」，
 不存、不记、不转发任何按键。设置里可以一键切换，也可以自己录。
+
+**说话时自动暂停音乐，用的是媒体键，不是 AppleScript。** 一次合成的播放/暂停键，Music、
+Spotify、浏览器里的视频、播客、IINA、VLC 全都吃；换成 Apple Events 就得在听写中途弹一个
+「Hearo 想控制 XX」的授权框，一个 App 一次，而且只能覆盖我们事先想到的那几个。代价是这个键
+是**开关**：所以按之前先问 CoreAudio「现在到底有没有东西在出声」（macOS 14.4+ 能精确到是哪个
+进程在推输出流，更老的系统退回「默认输出设备有没有在跑」），没人在响就一个键都不发 —— 不然
+它会替你**打开**音乐。这一问必须赶在开麦之前：戴耳机的时候输入和输出是同一个 CoreAudio 设备，
+晚一步，我们自己的录音就长得跟播放一模一样了。说完再按回来，而且只有当初是我们按停的才按。
+
+已知的边界：有些 App（比如 Chrome 的 audio service）暂停后还会把输出流开着不放，这时我们会
+以为它在放。真碰上了，就是第一次按热键把它**播起来**、说完再停掉 —— 设置里「行为」那一栏
+可以直接关掉这个功能。日志里 `pausing playback (com.apple.Music)` 会写清楚我们认为是谁在响。
 
 **信号处理器在 `applicationDidFinishLaunching` 的第一行装。** 没接管的 SIGUSR1 默认行为是
 杀进程；装晚了，启动期间来一个脚本触发就把 app 干掉了。
@@ -335,6 +438,7 @@ Released 事件（按住说话靠的就是这个），而且零权限 —— 所
 ```
 Sources/Core/    AppInfo · Config · SecretStore · Hotkey · AudioCapture
                  SonioxClient · SonioxAuth · TextInjector · InsertRoute · HistoryStore
+                 MediaPauser（说话时暂停在放的东西）
                  DictationEngine（状态机）
                  —— 准确度：Vocabulary · VocabularyStore · Term · TermExtractor
                               ScreenContext（读窗口）· EditWatcher（学修改）· Seeder（扫文件）

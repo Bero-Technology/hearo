@@ -11,8 +11,10 @@ import Carbon.HIToolbox
 ///      stays copied.
 ///   2. **⌘V**, for apps that expose no writable text element *and* for apps where we cannot
 ///      identify the field at all. The clipboard is borrowed and put back afterwards.
-///   3. **Clipboard only**, and only when Accessibility permission is missing outright — that is
-///      the one case where there is genuinely nothing else we are allowed to do.
+///   3. **Clipboard only**, when Accessibility permission is missing outright or nothing is
+///      frontmost — the two cases where there is genuinely nowhere to put the text. The pill
+///      says which, because "it's on the clipboard" and "it's on the clipboard *because you
+///      never granted the permission*" need different reactions.
 ///
 /// Route 2 used to be reserved for elements that existed but refused a direct write, with
 /// "could not identify a text field" falling through to route 3. That was wrong: the words end
@@ -42,6 +44,8 @@ enum TextInjector {
     /// Only ask once per launch — the right moment is the first insert that couldn't happen,
     /// not every startup.
     nonisolated(unsafe) private static var promptedForTrust = false
+    /// Same, for the one time we take over the screen to explain the problem.
+    nonisolated(unsafe) private static var explainedMissingTrust = false
 
     static func openAccessibilitySettings() {
         let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
@@ -59,8 +63,10 @@ enum TextInjector {
 
         guard isTrusted else {
             copyToClipboard(text)
-            L("no Accessibility permission — left text on the clipboard")
+            L("no Accessibility permission — left text on the clipboard"
+                + (CodeSignature.grantsDieOnRebuild ? " (ad-hoc build: a rebuild invalidates the grant)" : ""))
             requestTrustOnce()
+            explainMissingTrustOnce()
             return .clipboardOnly(.noPermission)
         }
 
@@ -101,6 +107,14 @@ enum TextInjector {
             // us it worked; the field says otherwise, and the field is the one that matters.
             L("direct write reported success but the field never changed — falling through to ⌘V")
             if let target { InsertRoute.remember(target) }
+        }
+
+        // ⌘V needs somewhere to land. With nothing frontmost the keystroke goes to no one, and
+        // the text would be reported as delivered while sitting only on the clipboard.
+        guard NSWorkspace.shared.frontmostApplication != nil else {
+            copyToClipboard(text)
+            L("no frontmost app — left text on the clipboard")
+            return .clipboardOnly(.noTextField)
         }
 
         // Either the element refuses a direct write (terminals, some web views), we could not
@@ -222,6 +236,30 @@ enum TextInjector {
         return editableRoles.contains(name) ? element : nil
     }
 
+    /// Whatever currently has keyboard focus.
+    ///
+    /// The system-wide element is asked first but answers `nil` for a lot of apps, so the
+    /// frontmost app is asked directly as well — it knows its own focus even when the
+    /// system-wide proxy will not say.
+    private static func focusedElement() -> AXUIElement? {
+        if let element = copyElement(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute) {
+            return element
+        }
+        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return nil }
+        let app = AXUIElementCreateApplication(pid)
+        if let element = copyElement(app, kAXFocusedUIElementAttribute) { return element }
+        // Last resort: the focused window may still point at the field inside it.
+        guard let window = copyElement(app, kAXFocusedWindowAttribute) else { return nil }
+        return copyElement(window, kAXFocusedUIElementAttribute)
+    }
+
+    private static func copyElement(_ parent: AXUIElement, _ attribute: String) -> AXUIElement? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(parent, attribute as CFString, &value) == .success,
+              let value, CFGetTypeID(value as CFTypeRef) == AXUIElementGetTypeID() else { return nil }
+        return (value as! AXUIElement)
+    }
+
     private static func setSelectedText(_ element: AXUIElement, to text: String) -> Bool {
         let status = AXUIElementSetAttributeValue(
             element, kAXSelectedTextAttribute as CFString, text as CFTypeRef
@@ -305,6 +343,19 @@ enum TextInjector {
         promptedForTrust = true
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
         _ = AXIsProcessTrustedWithOptions(options)
+    }
+
+    /// The system prompt is not enough on its own, for two reasons: it is fired at launch, when
+    /// nobody is looking, and for a rebuilt ad-hoc build it sends you to a checkbox that is
+    /// *already ticked*. So the first dictation that lands on the clipboard instead of in the
+    /// app opens our own settings, which can actually say what happened.
+    ///
+    /// Once per launch. Stealing focus is a real cost, but it is paid only when the text did not
+    /// go where it was supposed to and the pill's two seconds are the only other explanation.
+    private static func explainMissingTrustOnce() {
+        guard !explainedMissingTrust else { return }
+        explainedMissingTrust = true
+        NotificationCenter.default.post(name: .hearoAccessibilityBlocked, object: nil)
     }
 
     // MARK: - Keystroke

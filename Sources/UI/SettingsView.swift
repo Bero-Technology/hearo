@@ -5,6 +5,11 @@ import SwiftUI
 
 struct SettingsView: View {
     @ObservedObject private var store = ConfigStore.shared
+    /// Live, not a snapshot: this window is reused between openings, so a `@State` copy would
+    /// keep claiming 未授权 forever after you granted it.
+    @ObservedObject private var permissions = Permissions.shared
+    @State private var hotkeyStatus: String = ""
+
     @ObservedObject private var installed = SidekickStore.shared
     @ObservedObject private var palette = PaletteStore.shared
 
@@ -70,8 +75,7 @@ struct SettingsView: View {
         return "\(entry.name)（\(entry.kind)）"
     }
     @State private var keyCheck: WelcomeView.KeyCheck = .idle
-    @State private var trusted = TextInjector.isTrusted
-    @State private var micGranted = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+    @State private var copiedResetCommand = false
 
     private let allLanguages: [(code: String, name: String)] = [
         ("zh", "中文"), ("en", "English"), ("ja", "日本語"), ("ko", "한국어"),
@@ -387,6 +391,11 @@ struct SettingsView: View {
                         get: { store.config.endpointDetection },
                         set: { store.config.endpointDetection = $0 }
                     ))
+                    Toggle("说话时先把正在放的东西暂停", isOn: Binding(
+                        get: { store.config.pauseMediaWhileDictating },
+                        set: { store.config.pauseMediaWhileDictating = $0 }
+                    ))
+                    caption("只在确实有东西在响的时候按一下播放/暂停键，说完再按回来。Music、Spotify、浏览器里的视频、播客都吃这个键。需要辅助功能权限。")
                     Toggle("开机自动启动", isOn: Binding(
                         get: { store.config.launchAtLogin },
                         set: { store.config.launchAtLogin = $0; LoginItem.set(enabled: $0) }
@@ -405,31 +414,84 @@ struct SettingsView: View {
 
                 section("权限") {
                     PermissionRow(
-                        granted: micGranted,
+                        granted: permissions.microphone,
                         title: "麦克风",
-                        detail: micGranted ? "已授权" : "未授权，无法录音",
+                        detail: permissions.microphone ? "已授权" : "未授权，无法录音",
                         onFix: openMicrophoneSettings
                     )
                     PermissionRow(
-                        granted: trusted,
+                        granted: permissions.accessibility,
                         title: "辅助功能",
-                        detail: trusted ? "已授权，可以自动插入" : "未授权，转写只会复制到剪贴板",
+                        detail: permissions.accessibility
+                            ? "已授权，可以自动插入"
+                            : "未授权，转写只会复制到剪贴板",
                         onFix: TextInjector.openAccessibilitySettings
                     )
-                    caption("重新编译过之后这两个可能都要重新授权。")
+                    if !permissions.accessibility, CodeSignature.grantsDieOnRebuild {
+                        staleGrantNotice
+                    }
                 }
             }
             .padding(26)
         }
         .frame(width: 520, height: 620)
         .background(Color(nsColor: .windowBackgroundColor))
-        .onAppear(perform: refreshStatus)
-        // Permissions are granted in another app, and the hotkey's own retry can flip its state a
-        // second later. Reading them once in onAppear meant the window could sit there insisting a
-        // permission was missing minutes after the user granted it — and then the user tries to
-        // fix something that is already fixed.
-        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
-            refreshStatus()
+        .onAppear {
+            permissions.refresh()
+            hotkeyStatus = HotkeyManager.shared.isRegistered ? "" : "这个组合键被占用了，换一个"
+        }
+        // Re-registering once the grant lands is what turns an fn hotkey live. It hangs off the
+        // permission publisher rather than a timer of its own: one thing polls, everything else
+        // reacts to it, and the settings window can no longer disagree with the hotkey manager.
+        .onReceive(permissions.$accessibility.removeDuplicates()) { trusted in
+            guard trusted, HotkeyManager.shared.problem == .needsPermission else { return }
+            HotkeyManager.shared.register(store.config.hotkey)
+            hotkeyStatus = HotkeyManager.shared.isRegistered ? "" : "这个组合键被占用了，换一个"
+        }
+    }
+
+    /// The failure that looks like a lie: System Settings shows Hearo ticked, the app insists it
+    /// has no permission, and both are telling the truth about different builds.
+    private var staleGrantNotice: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("系统设置里已经勾上了，但还是不行？")
+                .font(.system(size: 12, weight: .semibold))
+            Text("""
+            那就是这个了 —— 如果那一栏还没勾上，先用上面的「打开设置」勾上就行，下面这段不用管。
+
+            这个构建是 ad-hoc 签名的，它的授权绑定在代码哈希上。每跑一次 ./build.sh 哈希都会变，\
+            旧授权就作废了 —— 而路径和 bundle ID 没变，所以系统设置里那个勾还在，看着像是给过了。\
+            把那条记录整个删掉再加回来才有用，光是关掉再打开经常不管用。
+            """)
+            .font(Design.metaFont)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 8) {
+                Text(CodeSignature.resetAccessibilityCommand)
+                    .font(.system(size: 11, design: .monospaced))
+                    .textSelection(.enabled)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 4)
+                    .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 5))
+                Button(copiedResetCommand ? "已复制" : "复制") {
+                    let pasteboard = NSPasteboard.general
+                    pasteboard.clearContents()
+                    pasteboard.setString(CodeSignature.resetAccessibilityCommand, forType: .string)
+                    copiedResetCommand = true
+                }
+                .controlSize(.small)
+            }
+            Text("跑完这条命令，再按一次热键 —— Hearo 会重新弹授权框。想一劳永逸，用 CODESIGN_IDENTITY 签名（见 README）。")
+                .font(Design.metaFont)
+                .foregroundStyle(.tertiary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(12)
+        .frame(maxWidth: 420, alignment: .leading)
+        .background(Design.warm.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
+        .overlay {
+            RoundedRectangle(cornerRadius: 8).strokeBorder(Design.warm.opacity(0.35), lineWidth: 1)
         }
     }
 
@@ -569,7 +631,9 @@ struct SettingsView: View {
 
     private func register() {
         HotkeyManager.shared.register(store.config.hotkey)
-        refreshStatus()
+        // Permission state has its own watcher now; what this has to refresh is whether the
+        // combination it just tried to claim was actually free.
+        hotkeyStatus = HotkeyManager.shared.isRegistered ? "" : "这个组合键被占用了，换一个"
     }
 
     /// Asking is the point of the button, so this is the one place the system dialog is warranted.
@@ -579,15 +643,6 @@ struct SettingsView: View {
         TextInjector.openAccessibilitySettings()
     }
 
-    private func refreshStatus() {
-        trusted = TextInjector.isTrusted
-        micGranted = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
-        // Re-registering once the grant lands is what turns an fn hotkey live; the manager's own
-        // retry does this too, but the settings window should not be able to disagree with it.
-        if trusted, HotkeyManager.shared.problem == .needsPermission {
-            HotkeyManager.shared.register(store.config.hotkey)
-        }
-    }
 }
 
 /// Login item via a LaunchAgent plist. SMAppService needs a properly signed, /Applications-resident
