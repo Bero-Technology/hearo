@@ -562,4 +562,32 @@ check("underscores and hyphens are the same thing",
       Live2DCatalog.match("mao", in: art)?.lastPathComponent ?? "nil", "mao.jpg")
 check("no match means no picture", Live2DCatalog.match("zundamon", in: art)?.lastPathComponent ?? "nil", "nil")
 
+print("菜单栏图标有没有拿到位置")
+
+// The status layer number and our own pid are just numbers here; the app passes the real ones.
+let bar = 25
+func window(pid: Int32, layer: Int, width: CGFloat = 32) -> [String: Any] {
+    [kCGWindowOwnerPID as String: pid,
+     kCGWindowLayer as String: layer,
+     kCGWindowBounds as String: ["Width": width, "Height": CGFloat(24)]]
+}
+func placed(_ windows: [[String: Any]]) -> String {
+    switch AppDelegate.placement(in: windows, mine: 100, statusLayer: bar) {
+    case .placed: return "placed"
+    case .dropped: return "dropped"
+    case .unknown: return "unknown"
+    }
+}
+
+check("我们的图标在菜单栏上", placed([window(pid: 200, layer: bar), window(pid: 100, layer: bar)]), "placed")
+// The case this whole thing exists for: other apps got a slot, we did not.
+check("别人有位置而我们没有 = 被丢掉了", placed([window(pid: 200, layer: bar), window(pid: 300, layer: bar)]), "dropped")
+// Inside a full-screen app the menu bar is hidden and nobody is on it. Calling that "dropped"
+// would hand a Dock icon to people whose menu bar is perfectly fine.
+check("菜单栏整个没显示 = 说明不了", placed([]), "unknown")
+check("屏上只有普通窗口 = 说明不了", placed([window(pid: 200, layer: 0), window(pid: 100, layer: 0)]), "unknown")
+// A zero-width window on the status layer is not a placed icon.
+check("宽度为 0 不算拿到位置",
+      placed([window(pid: 200, layer: bar), window(pid: 100, layer: bar, width: 0)]), "dropped")
+
 exit(failures == 0 ? 0 : 1)

@@ -255,6 +255,97 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.delegate = self
         item.menu = menu
         statusItem = item
+
+        // Placement is not immediate, and it is not reported. Ask once the menu bar has settled.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            self?.rescueIfMenuBarIsFull()
+        }
+    }
+
+    enum StatusItemPlacement { case placed, dropped, unknown }
+
+    /// The decision, separated from asking the window server for the facts.
+    ///
+    /// Split out because the case worth testing is the one that cannot be produced on a working
+    /// machine: filling the menu bar until macOS starts dropping icons is not something a test can
+    /// arrange. Handed a list, this is ordinary logic with ordinary tests.
+    nonisolated static func placement(
+        in windows: [[String: Any]], mine: Int32, statusLayer: Int
+    ) -> StatusItemPlacement {
+        let onBar = windows.filter {
+            $0[kCGWindowLayer as String] as? Int == statusLayer
+                && (($0[kCGWindowBounds as String] as? [String: CGFloat])?["Width"] ?? 0) > 0
+        }
+        guard !onBar.isEmpty else { return .unknown }
+        return onBar.contains { $0[kCGWindowOwnerPID as String] as? Int32 == mine } ? .placed : .dropped
+    }
+
+    /// Whether the menu-bar icon actually made it onto the menu bar.
+    ///
+    /// A status item the system had no room for is indistinguishable from a healthy one through
+    /// AppKit: the object exists, `button` exists, nothing throws, nothing is logged. The
+    /// difference is only visible from the window server — a placed item owns a window on the
+    /// status layer.
+    ///
+    /// Not `button.window.frame.origin.x > 0`, which is the check suggested most often and is
+    /// wrong: on a desk whose menu bar lives on a display to the left of the primary one, a
+    /// perfectly healthy item sits at x = -783. Measured, on this machine, before writing this.
+    ///
+    /// Three answers, not two. Inside a full-screen app the menu bar is hidden and *nobody's*
+    /// status item is on screen — which says nothing about ours. Treating that as "dropped" would
+    /// hand a Dock icon to every user who happens to launch from a full-screen space, which is a
+    /// worse bug than the one being fixed: it fires on people who have nothing wrong with them.
+    private func statusItemPlacement() -> StatusItemPlacement {
+        guard let list = CGWindowListCopyWindowInfo(
+            [.optionOnScreenOnly], kCGNullWindowID
+        ) as? [[String: Any]] else { return .unknown }
+        return Self.placement(
+            in: list,
+            mine: ProcessInfo.processInfo.processIdentifier,
+            statusLayer: Int(CGWindowLevelForKey(.statusWindow))
+        )
+    }
+
+    /// A menu-bar-only app whose menu-bar icon was dropped has no way in at all: no Dock icon, no
+    /// window, no menu. The hotkey still dictates, so the app is not broken — it is unreachable,
+    /// which is worse, because nothing about it looks wrong.
+    ///
+    /// So: give it a Dock icon. Without activating — this runs at launch, and an app that steals
+    /// focus while you are typing is its own bug. The setting on disk is left alone; this is a
+    /// rescue for one session, not a decision made on the user's behalf.
+    private func rescueIfMenuBarIsFull(attempt: Int = 0) {
+        switch statusItemPlacement() {
+        case .placed:
+            return
+        case .unknown:
+            // The menu bar is hidden right now. Ask again rather than guess — and stop asking, so
+            // a machine that lives in full screen is not polled for ever.
+            guard attempt < 4 else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
+                self?.rescueIfMenuBarIsFull(attempt: attempt + 1)
+            }
+        case .dropped:
+            L("status item never got a slot — menu bar is full; falling back to a Dock icon")
+            guard !ConfigStore.shared.config.showDockIcon else { return }
+            NSApp.setActivationPolicy(.regular)
+            notifyMenuBarFull()
+        }
+    }
+
+    /// Said out loud once, because a Dock icon that appears by itself is a mystery, and the fix
+    /// (make room in the menu bar) is not something the app can do.
+    private func notifyMenuBarFull() {
+        let alert = NSAlert()
+        alert.messageText = "菜单栏放不下 Hearo 的图标了"
+        alert.informativeText = """
+        macOS 在菜单栏满的时候会直接丢掉图标，不报错。听写照常能用，但没有任何入口——\
+        所以先给了一个程序坞图标。
+
+        想要回菜单栏图标：按住 ⌘ 把菜单栏上不常用的图标拖走，或者关掉几个后台 App。
+        """
+        alert.alertStyle = .informational
+        alert.addButton(withTitle: "知道了")
+        alert.runModal()
     }
 
     private func updateStatusIcon(for phase: DictationEngine.Phase) {
