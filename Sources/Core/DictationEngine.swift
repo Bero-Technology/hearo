@@ -303,8 +303,24 @@ final class DictationEngine: ObservableObject {
             // The ⌘V route cannot be confirmed synchronously, so the pill starts from the best
             // available guess and corrects itself if the paste turns out to have been ignored.
             // Claiming "已插入" over an empty field is the one outcome worth extra work to avoid.
+            let pressedIn = targetApp ?? "?"
             delivery = TextInjector.insert(text) { [weak self] settled in
                 MainActor.assumeIsolated {
+                    // Logged before the phase guard, and every time.
+                    //
+                    // `session done: pasted=true` is the *guess* — the ⌘V route returns optimistically
+                    // and this closure is the only thing that ever learns better. It used to correct
+                    // the pill and nothing else, so the log recorded forty successes in a row for a
+                    // day in which text visibly failed to land. A diagnostic that cannot express the
+                    // failure it is there to catch is worse than none: it argues against the person
+                    // reporting the bug.
+                    //
+                    // Both app names, because the one thing that moves under a paste is which app is
+                    // in front. ⌘V goes wherever focus is *now*, not where it was when you started
+                    // talking, and on two screens those come apart.
+                    let now = NSWorkspace.shared.frontmostApplication?.localizedName ?? "?"
+                    let moved = now == pressedIn ? "" : " ← 前台变了"
+                    L("insert settled: \(settled) (按下时 \(pressedIn) → 现在 \(now))\(moved)")
                     guard let self, self.phase == .done else { return }
                     self.message = Self.message(for: settled)
                 }

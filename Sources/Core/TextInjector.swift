@@ -121,9 +121,20 @@ enum TextInjector {
         // identify one at all, or the write was silently dropped. All three end here: ⌘V lands in
         // the overwhelming majority of apps.
         pasteViaClipboard(text) { pastedOK in
-            // With no field to read, "did it land" is unanswerable — assume the paste worked
-            // rather than telling the user to paste text that is already in place.
-            guard let field, let baseline else { return }
+            // Two ways to know it landed, and the field is only one of them.
+            //
+            // `pastedOK` means the target actually read the pasteboard — which is the *only*
+            // evidence available when no editable element could be identified, and that is the
+            // common case in browsers and Electron apps. This used to bail out before using it:
+            // no field meant no answer, so the optimistic "已插入" stood no matter what happened,
+            // and a paste that went nowhere was indistinguishable from one that worked.
+            guard let field, let baseline else {
+                if !pastedOK {
+                    L("⌘V: nobody read the clipboard — the text did not land")
+                }
+                onSettled?(pastedOK ? .pasted : .clipboardOnly(.notAccepted))
+                return
+            }
             let landed = pastedOK || valueChanged(field, from: baseline)
             if !landed {
                 L("⌘V did not change the field either — the text is on the clipboard")
