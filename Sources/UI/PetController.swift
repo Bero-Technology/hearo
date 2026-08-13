@@ -301,6 +301,21 @@ final class PetController: NSObject {
             model.action = behavior.action
         case .performing:
             performance.advance(dt: dt)
+            // Walked off: shut the whole thing down rather than keep an invisible window spinning.
+            //
+            // `start()` used to be the only half of this pair. The window, the 60fps timer and —
+            // the expensive one — a live WebGL context stayed up from the first dictation until
+            // the app quit. Measured on an idle machine with the character enabled: 8–12% CPU
+            // forever, 0.0% with it switched off. That is not a pet costing a little; that is
+            // every keystroke you type afterwards competing with a renderer drawing a character
+            // nobody can see.
+            //
+            // Cheap to undo: the next dictation calls start() again, and building the window back
+            // costs one page load against a character that is walking on from off-screen anyway.
+            if !performance.isVisible {
+                stop()
+                return
+            }
             // Turn to face the way it is about to walk, before it starts walking. A character that
             // slides off still facing you is being moved; one that turns first is leaving.
             model.facing = performance.exit > 0 ? -1 : 1
