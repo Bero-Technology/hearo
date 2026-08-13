@@ -12,7 +12,9 @@ final class AudioCapture {
         commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: true
     )!
 
-    private let engine = AVAudioEngine()
+    /// Replaceable, not a `let`. See `replaceEngine()`.
+    private var engine = AVAudioEngine()
+    private var configObserver: NSObjectProtocol?
     private var converter: AVAudioConverter?
     private var tapInstalled = false
     private var capturing = false
@@ -23,7 +25,13 @@ final class AudioCapture {
     var onLevel: ((Float) -> Void)?
 
     init() {
-        NotificationCenter.default.addObserver(
+        watchConfiguration()
+    }
+
+    /// The observer is bound to one engine object, so it has to be re-made whenever the engine is.
+    private func watchConfiguration() {
+        if let configObserver { NotificationCenter.default.removeObserver(configObserver) }
+        configObserver = NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
         ) { [weak self] _ in
             self?.reconfigure()
@@ -61,7 +69,26 @@ final class AudioCapture {
             // travels up to the user.
             L("engine start failed (\(error.localizedDescription)) — rebuilding the audio graph and retrying")
             rebuildGraph()
-            try engine.start()
+            do {
+                try engine.start()
+            } catch {
+                // Last resort: throw the engine away and build a new one.
+                //
+                // Rebuilding the graph re-reads the hardware and reinstalls the tap, but it does
+                // all of that *on the same AVAudioEngine*, and after an overnight sleep that object
+                // is what is broken. Measured: an app left running for ten hours failed every press
+                // with -10868 while a process started one second later opened the very same device
+                // on the first try, with nothing else holding the microphone. Whatever survives
+                // inside the engine is not reachable from removeTap and prepare.
+                //
+                // The previous round of this bug ended at the tap's format and stopped there. That
+                // fix was real — it is still here — but "the symptom is gone from my machine today"
+                // is not the same as "the cause is gone", and this is the same symptom arriving by
+                // the other road.
+                L("still failed after a rebuild (\(error.localizedDescription)) — replacing the engine")
+                replaceEngine()
+                try engine.start()
+            }
         }
     }
 
@@ -98,6 +125,25 @@ final class AudioCapture {
         }
         tapInstalled = true
         L("audio input: \(format.sampleRate)Hz x\(format.channelCount) -> 16000Hz mono s16le")
+    }
+
+    /// A brand new engine, with the tap and the observer moved across.
+    ///
+    /// Costs about 150ms, which is why it is not the first thing tried — but it is the only lever
+    /// left inside the process, and the alternative is telling someone to quit and reopen an app
+    /// that lives in the menu bar precisely so it never has to be thought about.
+    /// Not private: `--mic-test` calls it directly. The escalation it belongs to only runs after a
+    /// machine has slept, which is not a state a test can arrange — so the recovery itself is
+    /// exercised on demand instead, and the one thing left untested is the trigger.
+    func replaceEngine() {
+        engine.stop()
+        if tapInstalled { engine.inputNode.removeTap(onBus: 0) }
+        tapInstalled = false
+        converter = nil
+        engine = AVAudioEngine()
+        watchConfiguration()
+        buildGraph()
+        engine.prepare()
     }
 
     /// Default input device or its format changed: rebuild the tap in place.

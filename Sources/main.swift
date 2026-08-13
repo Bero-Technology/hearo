@@ -53,6 +53,13 @@ let palette = CommandLine.arguments.contains("--palette")
 /// skipped by design, and the answer always comes back "pointer" from a code path the fix does not
 /// touch. Two invalid runs went that way before this flag existed.
 let screenTest = CommandLine.arguments.contains("--screen-test")
+/// `--mic-test` opens the microphone, then throws the engine away and opens it again.
+///
+/// The second half is the point. Replacing the engine is the last step of the recovery ladder in
+/// AudioCapture, and it only ever runs after a machine has slept — which is not a state a test can
+/// arrange. Without this, the code that has to work on the worst morning of the year would first
+/// run on the worst morning of the year.
+let micTest = CommandLine.arguments.contains("--mic-test")
 
 /// A synthetic speech envelope for the Live2D spike: syllables inside an arc, then silence.
 @MainActor
@@ -95,7 +102,7 @@ MainActor.assumeIsolated {
     // command line modes do neither — they render a window or write a folder and exit — so they are
     // allowed alongside the running app. Listing them one by one is how --import ended up blocked
     // by a guard written for a problem it does not have.
-    let oneShot = previewing || petOnly || picking || showingStore || palette || switchTest || screenTest || downloadID != nil || live2dPath != nil || importPath != nil
+    let oneShot = previewing || petOnly || picking || showingStore || palette || switchTest || screenTest || micTest || downloadID != nil || live2dPath != nil || importPath != nil
     let others = oneShot ? [] : NSRunningApplication.runningApplications(withBundleIdentifier: AppInfo.bundleID)
         .filter { $0 != NSRunningApplication.current }
     if let existing = others.first {
@@ -150,6 +157,31 @@ MainActor.assumeIsolated {
         L("live2d spike: 90s, Esc to quit")
         app.run()
         exit(0)
+    }
+    if micTest {
+        let capture = AudioCapture()
+        var bytes = 0
+        capture.onPCM = { bytes += $0.count }
+        func listen(_ label: String) -> Bool {
+            bytes = 0
+            do { try capture.start() } catch {
+                print("  \(label)：start 失败 — \(error.localizedDescription)")
+                return false
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(1.2))
+            capture.stop()
+            let ok = bytes > 0
+            print("  \(label)：\(ok ? "收到 \(bytes) 字节音频" : "一个字节都没收到")")
+            return ok
+        }
+        print("麦克风权限：\(capture.hasPermission ? "有" : "没有")")
+        capture.prewarm()
+        let first = listen("正常开一次")
+        // The recovery path, run on purpose rather than waited for.
+        capture.replaceEngine()
+        let second = listen("换掉 engine 之后再开")
+        print(first && second ? "两次都拿到音频" : "有一次没拿到 —— 恢复这条路是坏的")
+        exit(first && second ? 0 : 1)
     }
     if screenTest {
         let front = NSWorkspace.shared.frontmostApplication?.localizedName ?? "?"
