@@ -20,6 +20,22 @@ final class PillController {
     /// How the last `reposition` picked a screen, carried into the show log.
     private var screenReason = "?"
 
+    /// Whether the window server is actually displaying our panel.
+    ///
+    /// `occlusionState` was the thing being logged, and it lied: it reported `hidden` for the pill
+    /// at moments when `CGWindowListCopyWindowInfo(.optionOnScreenOnly)` listed that exact window
+    /// id as on screen, at the right position, visibly painting. Two rounds of this bug were spent
+    /// chasing a window that was never missing — full-screen spaces, which display it was on —
+    /// because the instrument said the window was gone when the truth was that the *paint* was too
+    /// dark to see. An instrument that is wrong in the direction of your theory is worse than none.
+    private static func onScreenPerWindowServer(_ panel: NSPanel) -> Bool {
+        guard let list = CGWindowListCopyWindowInfo(
+            [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID
+        ) as? [[String: Any]] else { return false }
+        let number = Int(panel.windowNumber)
+        return list.contains { ($0[kCGWindowNumber as String] as? Int) == number }
+    }
+
     private let panelSize = NSSize(
         width: 640 + Design.panelInset * 2,
         // Tall enough for the character to stand above the capsule in avatar mode. The panel is
@@ -213,7 +229,7 @@ final class PillController {
         // hidden, the pill really is not on screen and that is a different bug.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak panel] in
             guard let panel, panel.isVisible else { return }
-            L("pill recheck: occlusion=\(panel.occlusionState.contains(.visible) ? "visible" : "hidden")")
+            L("pill recheck: occlusion=\(panel.occlusionState.contains(.visible) ? "visible" : "hidden") onscreen=\(Self.onScreenPerWindowServer(panel))")
         }
         // The HUD failing to appear looked identical to the hotkey failing to fire, and neither
         // said anything. These are the four facts that separate "never asked to show" from
@@ -225,7 +241,7 @@ final class PillController {
         // panel can enter another app's full-screen space depends on it, and for two rounds of
         // this bug nothing recorded which of the two the app was in at the time.
         let front = NSWorkspace.shared.frontmostApplication?.localizedName ?? "?"
-        L("pill show: frame=\(panel.frame) visible=\(panel.isVisible) occlusion=\(panel.occlusionState.contains(.visible) ? "visible" : "hidden") level=\(panel.level.rawValue) front=\(front) screen=\(screenReason) policy=\(NSApp.activationPolicy() == .regular ? "regular" : "accessory")")
+        L("pill show: frame=\(panel.frame) visible=\(panel.isVisible) occlusion=\(panel.occlusionState.contains(.visible) ? "visible" : "hidden") onscreen=\(Self.onScreenPerWindowServer(panel)) level=\(panel.level.rawValue) front=\(front) screen=\(screenReason) policy=\(NSApp.activationPolicy() == .regular ? "regular" : "accessory")")
     }
 
     /// Keep the window around briefly so SwiftUI can play the removal transition.

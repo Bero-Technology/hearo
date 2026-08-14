@@ -202,8 +202,16 @@ struct Waveform: View {
                     ForEach(values.indices, id: \.self) { index in
                         Capsule()
                             .frame(width: Design.barWidth, height: height(values[index]))
-                            // Older samples fade: motion cue for "this scrolls".
-                            .opacity(0.30 + 0.70 * Double(index) / Double(max(values.count - 1, 1)))
+                            // Older samples fade: a motion cue for "this scrolls".
+                            //
+                            // The floor is 0.55, not 0.30. A cue does not have to reach invisible
+                            // to be read as a fade, and 0.30 did: the capsule is near-black, so the
+                            // oldest third of the row disappeared into it and the bar looked like it
+                            // had stopped drawing. Photographed before believing it — the window was
+                            // on screen, at the right place, painting bars nobody could see, which
+                            // is why every earlier round of this went looking at the window instead
+                            // of at the paint.
+                            .opacity(0.55 + 0.45 * Double(index) / Double(max(values.count - 1, 1)))
                     }
                 }
                 .frame(width: Design.waveformWidth, height: Design.barMaxHeight)
