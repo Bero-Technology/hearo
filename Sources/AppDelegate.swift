@@ -59,6 +59,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             .sink { [weak self] _ in self?.openSettings() }
             .store(in: &subscriptions)
 
+        watchWindows()
         applyDockIcon(ConfigStore.shared.config.showDockIcon)
         LoginItem.set(enabled: ConfigStore.shared.config.launchAtLogin)
         Permissions.shared.startWatching()
@@ -101,12 +102,64 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// A Dock icon means a normal app menu too, so `⌘,` and the windows work the way people expect.
+    ///
+    /// Only while one of our windows is open, though — and that restriction is the fix for the
+    /// longest-running bug in this app.
+    ///
+    /// Stage Manager manages `.regular` apps. It does not manage accessory apps. So with the Dock
+    /// icon on, the dictation HUD became a window belonging to an app whose stage was not the
+    /// current one, and the window server simply did not display it: `isVisible == true`, the right
+    /// frame, level 1000, and nothing on screen. Dictation kept working perfectly behind it, so the
+    /// only symptom was "the waveform is missing", intermittently, for weeks.
+    ///
+    /// Measured, same machine, same second, same frontmost app (Claude), only the policy changed:
+    ///
+    ///     policy=regular    onscreen=false   (20 of 20)
+    ///     policy=accessory  onscreen=true
+    ///
+    /// A Dock icon with no window open is decoration; a HUD that does not appear is the product not
+    /// working. So the icon now comes and goes with the windows — which is also when its own reason
+    /// for existing (⌘Tab, ⌘`, a real menu bar) applies. The one exception is the menu-bar rescue:
+    /// if macOS dropped our status item there is no other way back in, and a decorative Dock icon
+    /// stops being decorative.
     func applyDockIcon(_ show: Bool) {
-        NSApp.setActivationPolicy(show ? .regular : .accessory)
-        if show {
+        wantsDockIcon = show
+        refreshActivationPolicy()
+    }
+
+    private var wantsDockIcon = false
+
+    func refreshActivationPolicy() {
+        // Named windows only. `NSApp.windows` also holds the HUD panels, and on some systems a
+        // handful of AppKit's own — counting those would make "a window is open" permanently true,
+        // which is the same as never switching at all.
+        let open = NSApp.windows.filter { $0.isVisible && $0.canBecomeMain && !($0 is NSPanel) }
+        let regular = wantsDockIcon && !open.isEmpty
+        guard NSApp.activationPolicy() != (regular ? .regular : .accessory) else { return }
+        NSApp.setActivationPolicy(regular ? .regular : .accessory)
+        L("activation policy: \(regular ? "regular" : "accessory") (窗口 \(open.count): \(open.map { $0.title.isEmpty ? "无题" : $0.title }.joined(separator: ",")))")
+        if regular {
             // Switching policy while running leaves the app behind the frontmost one; without
-            // this the Dock icon appears with no way to tell it worked.
+            // this the Dock icon appears with no way to tell it worked. Only on the way *up* —
+            // dropping back to accessory must never take focus off what you are typing into.
             NSApp.activate(ignoringOtherApps: true)
+        }
+    }
+
+    /// Windows come and go from four different places; rather than remember to call the refresh at
+    /// each one, watch the notifications AppKit already posts.
+    private func watchWindows() {
+        let centre = NotificationCenter.default
+        for name in [NSWindow.didBecomeKeyNotification, NSWindow.willCloseNotification] {
+            centre.addObserver(forName: name, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated {
+                    // After the run loop turn, so a closing window is actually gone by the time
+                    // `NSApp.windows` is counted.
+                    DispatchQueue.main.async {
+                        (NSApp.delegate as? AppDelegate)?.refreshActivationPolicy()
+                    }
+                }
+            }
         }
     }
 
@@ -334,9 +387,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self?.rescueIfMenuBarIsFull(attempt: attempt + 1)
             }
         case .dropped:
-            L("status item never got a slot — menu bar is full; falling back to a Dock icon")
-            guard !ConfigStore.shared.config.showDockIcon else { return }
-            NSApp.setActivationPolicy(.regular)
+            // Deliberately *not* a permanent Dock icon.
+            //
+            // That was the first version, and it traded one silent failure for another: a Dock icon
+            // means `.regular`, `.regular` means Stage Manager manages our windows, and then the
+            // dictation HUD stops appearing while you work in another app. On this machine the menu
+            // bar is full, so the rescue fired on every launch and the waveform went missing for
+            // weeks. Rescuing an entry point by breaking the main feature is not a rescue.
+            //
+            // There is already an entry point that needs no Dock icon and no menu bar: opening the
+            // app again — from Spotlight, from Finder — which `applicationShouldHandleReopen` turns
+            // into the settings window. So: say what happened, say how to get back in, change
+            // nothing else.
+            L("status item never got a slot — menu bar is full")
             notifyMenuBarFull()
         }
     }
@@ -347,10 +410,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let alert = NSAlert()
         alert.messageText = "菜单栏放不下 Hearo 的图标了"
         alert.informativeText = """
-        macOS 在菜单栏满的时候会直接丢掉图标，不报错。听写照常能用，但没有任何入口——\
-        所以先给了一个程序坞图标。
+        macOS 在菜单栏满的时候会直接丢掉图标，不报错。听写和热键照常能用。
 
-        想要回菜单栏图标：按住 ⌘ 把菜单栏上不常用的图标拖走，或者关掉几个后台 App。
+        要回到设置：用 Spotlight 搜「Hearo」打开它，就会弹出设置窗口。
+        要拿回菜单栏图标：按住 ⌘ 把菜单栏上不常用的图标拖走，或者关掉几个后台 App。
         """
         alert.alertStyle = .informational
         alert.addButton(withTitle: "知道了")
