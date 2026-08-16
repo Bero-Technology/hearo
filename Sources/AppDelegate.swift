@@ -399,27 +399,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             // app again — from Spotlight, from Finder — which `applicationShouldHandleReopen` turns
             // into the settings window. So: say what happened, say how to get back in, change
             // nothing else.
-            L("status item never got a slot — menu bar is full")
-            notifyMenuBarFull()
+            L("status item never got a slot — menu bar is full; 用 Spotlight 打开 Hearo 可以回到设置")
         }
     }
 
-    /// Said out loud once, because a Dock icon that appears by itself is a mystery, and the fix
-    /// (make room in the menu bar) is not something the app can do.
-    private func notifyMenuBarFull() {
-        let alert = NSAlert()
-        alert.messageText = "菜单栏放不下 Hearo 的图标了"
-        alert.informativeText = """
-        macOS 在菜单栏满的时候会直接丢掉图标，不报错。听写和热键照常能用。
-
-        要回到设置：用 Spotlight 搜「Hearo」打开它，就会弹出设置窗口。
-        要拿回菜单栏图标：按住 ⌘ 把菜单栏上不常用的图标拖走，或者关掉几个后台 App。
-        """
-        alert.alertStyle = .informational
-        alert.addButton(withTitle: "知道了")
-        alert.runModal()
-    }
-
+    // 这里曾经弹一个 NSAlert 说明菜单栏满了。它把 App 锁死了：runModal 会阻塞主线程，而一个
+    // accessory App 弹出来的框既不在前台也没有程序坞图标可点，于是没有人能关掉它——热键、信号、
+    // 日志全部停摆，进程还活着，看上去像「App 打开着但什么都不做」。
+    //
+    // 一个用来告诉你「入口没了」的对话框，本身把最后那个入口也堵死了。
+    //
+    // 现在只写日志。用 Spotlight 再打开一次 Hearo 就会弹出设置窗口，那条路不需要菜单栏图标，
+    // 也不需要有人先看见一个框。
     private func updateStatusIcon(for phase: DictationEngine.Phase) {
         guard let button = statusItem?.button else { return }
         switch phase {
