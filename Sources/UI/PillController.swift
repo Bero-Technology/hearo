@@ -19,6 +19,20 @@ final class PillController {
     private var phaseSubscription: AnyCancellable?
     /// How the last `reposition` picked a screen, carried into the show log.
     private var screenReason = "?"
+    /// Only meaningful under HEARO_FORCE_PILL_OFFSCREEN; see reposition().
+    /// Under HEARO_FORCE_PILL_INVISIBLE the next N visibility checks answer "not on screen".
+    ///
+    /// Simulating the *symptom*, not the cause. The cause has never been reproducible on demand —
+    /// it arrives hours in and then stays — and the first attempt at faking it (parking the window
+    /// at -20000,-20000) taught me something useful instead: the window server still lists a window
+    /// that far off-screen as on screen. "On screen" there means ordered in and not minimised, not
+    /// "inside a display". Which makes the real `onscreen=false` a stronger signal than I had
+    /// assumed: it means the window is not in this Space at all.
+    /// Under HEARO_FORCE_PILL_INVISIBLE, *this* panel always answers "not on screen"; a rebuilt one
+    /// answers honestly. Tied to the object rather than to a countdown so the test proves the thing
+    /// it is meant to prove: that recovery came from replacing the panel, not from the next call
+    /// happening to succeed.
+    private var forcedInvisiblePanel: ObjectIdentifier?
 
     /// Whether the window server is actually displaying our panel.
     ///
@@ -28,6 +42,11 @@ final class PillController {
     /// chasing a window that was never missing — full-screen spaces, which display it was on —
     /// because the instrument said the window was gone when the truth was that the *paint* was too
     /// dark to see. An instrument that is wrong in the direction of your theory is worse than none.
+    private func panelIsOnScreen(_ panel: NSPanel) -> Bool {
+        if forcedInvisiblePanel == ObjectIdentifier(panel) { return false }
+        return Self.onScreenPerWindowServer(panel)
+    }
+
     private static func onScreenPerWindowServer(_ panel: NSPanel) -> Bool {
         guard let list = CGWindowListCopyWindowInfo(
             [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID
@@ -168,7 +187,11 @@ final class PillController {
 
     private init() {}
 
+    /// Kept so the panel can be thrown away and built again. See `repairIfInvisible`.
+    private weak var engine: DictationEngine?
+
     func attach(_ engine: DictationEngine) {
+        self.engine = engine
         build(for: engine)
         phaseSubscription = engine.$phase
             .removeDuplicates()
@@ -204,6 +227,10 @@ final class PillController {
         panel.contentView = host
 
         self.panel = panel
+        if ProcessInfo.processInfo.environment["HEARO_FORCE_PILL_INVISIBLE"] == "1",
+           forcedInvisiblePanel == nil {
+            forcedInvisiblePanel = ObjectIdentifier(panel)
+        }
     }
 
     private func show() {
@@ -227,9 +254,10 @@ final class PillController {
         // so on its own it cannot tell "covered up" from "asked a moment too early". If the first
         // reading says hidden and this one says visible, the first was simply early; if both say
         // hidden, the pill really is not on screen and that is a different bug.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak panel] in
-            guard let panel, panel.isVisible else { return }
-            L("pill recheck: occlusion=\(panel.occlusionState.contains(.visible) ? "visible" : "hidden") onscreen=\(Self.onScreenPerWindowServer(panel))")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            guard let self, let panel = self.panel, panel.isVisible else { return }
+            L("pill recheck: occlusion=\(panel.occlusionState.contains(.visible) ? "visible" : "hidden") onscreen=\(self.panelIsOnScreen(panel))")
+            self.repairIfInvisible()
         }
         // The HUD failing to appear looked identical to the hotkey failing to fire, and neither
         // said anything. These are the four facts that separate "never asked to show" from
@@ -241,7 +269,68 @@ final class PillController {
         // panel can enter another app's full-screen space depends on it, and for two rounds of
         // this bug nothing recorded which of the two the app was in at the time.
         let front = NSWorkspace.shared.frontmostApplication?.localizedName ?? "?"
-        L("pill show: frame=\(panel.frame) visible=\(panel.isVisible) occlusion=\(panel.occlusionState.contains(.visible) ? "visible" : "hidden") onscreen=\(Self.onScreenPerWindowServer(panel)) level=\(panel.level.rawValue) front=\(front) screen=\(screenReason) policy=\(NSApp.activationPolicy() == .regular ? "regular" : "accessory")")
+        L("pill show: frame=\(panel.frame) visible=\(panel.isVisible) occlusion=\(panel.occlusionState.contains(.visible) ? "visible" : "hidden") onscreen=\(self.panelIsOnScreen(panel)) level=\(panel.level.rawValue) front=\(front) screen=\(screenReason) policy=\(NSApp.activationPolicy() == .regular ? "regular" : "accessory")")
+    }
+
+    /// Put the pill back on screen when the window server says it is not there.
+    ///
+    /// Two root causes for "the waveform is missing" have been found and fixed, and a third one is
+    /// still out there. What the log says about it is the useful part: once it starts, **it never
+    /// stops for the life of the process**. On 2026-08-17 the pill came up fine until 21:00 and then
+    /// failed 97 times in a row over three hours — same frame, same screen, same frontmost app as
+    /// the successes, and no event of ours in between. Per-invocation state cannot do that. An
+    /// object that has gone bad can.
+    ///
+    /// That is the same shape as the microphone dying after a sleep, where rebuilding the tap on the
+    /// same `AVAudioEngine` changed nothing and only a new engine helped. So this does what worked
+    /// there: escalate, and say at which rung it recovered.
+    ///
+    ///   1. re-assert the flags and order it in again — cheap, fixes a window that merely lost its
+    ///      place in the current space
+    ///   2. throw the panel away and build a new one — the rung that the audio bug needed
+    ///   3. give up for this session and say so, rather than loop
+    ///
+    /// This is deliberately a repair rather than a diagnosis. Two rounds of this bug were spent
+    /// fixing causes that turned out not to be the cause; the user does not need the third theory,
+    /// they need the bar to be on screen.
+    private func repairIfInvisible(attempt: Int = 0) {
+        guard let panel, panel.isVisible else { return }
+        guard !panelIsOnScreen(panel) else {
+            if attempt > 0 { L("pill repaired at step \(attempt)") }
+            return
+        }
+        switch attempt {
+        case 0:
+            L("pill is not on screen — re-ordering it in")
+            panel.collectionBehavior = Self.followsYouEverywhere
+            panel.level = .screenSaver
+            panel.orderOut(nil)
+            panel.orderFrontRegardless()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                self?.repairIfInvisible(attempt: 1)
+            }
+        case 1:
+            L("still not on screen — rebuilding the panel")
+            rebuildPanel()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                self?.repairIfInvisible(attempt: 2)
+            }
+        default:
+            L("pill still not on screen after a rebuild — out of ideas for this session")
+        }
+    }
+
+    /// A brand new panel and hosting view, replacing whatever the old one had become.
+    private func rebuildPanel() {
+        guard let engine else { return }
+        panel?.orderOut(nil)
+        panel = nil
+        build(for: engine)
+        guard let panel else { return }
+        reposition(panel)
+        panel.collectionBehavior = Self.followsYouEverywhere
+        panel.level = .screenSaver
+        panel.orderFrontRegardless()
     }
 
     /// Keep the window around briefly so SwiftUI can play the removal transition.

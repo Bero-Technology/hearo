@@ -59,7 +59,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             .sink { [weak self] _ in self?.openSettings() }
             .store(in: &subscriptions)
 
-        watchWindows()
         applyDockIcon(ConfigStore.shared.config.showDockIcon)
         LoginItem.set(enabled: ConfigStore.shared.config.launchAtLogin)
         Permissions.shared.startWatching()
@@ -103,63 +102,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// A Dock icon means a normal app menu too, so `⌘,` and the windows work the way people expect.
     ///
-    /// Only while one of our windows is open, though — and that restriction is the fix for the
-    /// longest-running bug in this app.
-    ///
-    /// Stage Manager manages `.regular` apps. It does not manage accessory apps. So with the Dock
-    /// icon on, the dictation HUD became a window belonging to an app whose stage was not the
-    /// current one, and the window server simply did not display it: `isVisible == true`, the right
-    /// frame, level 1000, and nothing on screen. Dictation kept working perfectly behind it, so the
-    /// only symptom was "the waveform is missing", intermittently, for weeks.
-    ///
-    /// Measured, same machine, same second, same frontmost app (Claude), only the policy changed:
-    ///
-    ///     policy=regular    onscreen=false   (20 of 20)
-    ///     policy=accessory  onscreen=true
-    ///
-    /// A Dock icon with no window open is decoration; a HUD that does not appear is the product not
-    /// working. So the icon now comes and goes with the windows — which is also when its own reason
-    /// for existing (⌘Tab, ⌘`, a real menu bar) applies. The one exception is the menu-bar rescue:
-    /// if macOS dropped our status item there is no other way back in, and a decorative Dock icon
-    /// stops being decorative.
+    /// This briefly only applied while one of our windows was open, on the theory that `.regular`
+    /// hands our HUD to Stage Manager and that was why the waveform kept disappearing. The theory
+    /// was wrong: after shipping it the log recorded 97 failures under `.accessory` against 27
+    /// successes — the policy makes no difference at all. Reverted, because a change made for a
+    /// cause that turned out not to exist should not be left behind quietly altering a setting the
+    /// user switched on deliberately. What replaced it is in PillController.repairIfInvisible().
     func applyDockIcon(_ show: Bool) {
-        wantsDockIcon = show
-        refreshActivationPolicy()
-    }
-
-    private var wantsDockIcon = false
-
-    func refreshActivationPolicy() {
-        // Named windows only. `NSApp.windows` also holds the HUD panels, and on some systems a
-        // handful of AppKit's own — counting those would make "a window is open" permanently true,
-        // which is the same as never switching at all.
-        let open = NSApp.windows.filter { $0.isVisible && $0.canBecomeMain && !($0 is NSPanel) }
-        let regular = wantsDockIcon && !open.isEmpty
-        guard NSApp.activationPolicy() != (regular ? .regular : .accessory) else { return }
-        NSApp.setActivationPolicy(regular ? .regular : .accessory)
-        L("activation policy: \(regular ? "regular" : "accessory") (窗口 \(open.count): \(open.map { $0.title.isEmpty ? "无题" : $0.title }.joined(separator: ",")))")
-        if regular {
+        NSApp.setActivationPolicy(show ? .regular : .accessory)
+        L("activation policy: \(show ? "regular" : "accessory")")
+        if show {
             // Switching policy while running leaves the app behind the frontmost one; without
-            // this the Dock icon appears with no way to tell it worked. Only on the way *up* —
-            // dropping back to accessory must never take focus off what you are typing into.
+            // this the Dock icon appears with no way to tell it worked.
             NSApp.activate(ignoringOtherApps: true)
-        }
-    }
-
-    /// Windows come and go from four different places; rather than remember to call the refresh at
-    /// each one, watch the notifications AppKit already posts.
-    private func watchWindows() {
-        let centre = NotificationCenter.default
-        for name in [NSWindow.didBecomeKeyNotification, NSWindow.willCloseNotification] {
-            centre.addObserver(forName: name, object: nil, queue: .main) { _ in
-                MainActor.assumeIsolated {
-                    // After the run loop turn, so a closing window is actually gone by the time
-                    // `NSApp.windows` is counted.
-                    DispatchQueue.main.async {
-                        (NSApp.delegate as? AppDelegate)?.refreshActivationPolicy()
-                    }
-                }
-            }
         }
     }
 
