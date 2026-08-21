@@ -170,8 +170,14 @@ MainActor.assumeIsolated {
             }
             RunLoop.current.run(until: Date().addingTimeInterval(1.2))
             capture.stop()
-            let ok = bytes > 0
-            print("  \(label)：\(ok ? "收到 \(bytes) 字节音频" : "一个字节都没收到")")
+            // Bytes are not sound. A process without the microphone grant is handed silence, not
+            // an error, so counting bytes passes on a dead microphone — which is exactly what this
+            // test did the first time it was written.
+            let peak = capture.sessionPeak
+            let ok = bytes > 0 && peak >= 0.001
+            print(String(format: "  %@：%d 字节，峰值 %.4f  →  %@", label, bytes, peak,
+                         bytes == 0 ? "一个字节都没收到"
+                                    : (peak < 0.001 ? "全是静音（多半是没有麦克风权限）" : "有声音")))
             return ok
         }
         print("麦克风权限：\(capture.hasPermission ? "有" : "没有")")

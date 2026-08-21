@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreAudio
 
 /// Mic -> 16 kHz mono s16le PCM, which is exactly what the Soniox realtime socket wants.
 ///
@@ -18,6 +19,12 @@ final class AudioCapture {
     private var converter: AVAudioConverter?
     private var tapInstalled = false
     private var capturing = false
+    /// Loudest sample seen since `start()`, so a session can say whether it heard anything at all.
+    ///
+    /// "Bytes arrived" is not the same as "sound arrived", and the difference is exactly the bug
+    /// this misses: a process without microphone permission is handed a stream of *silence*, not an
+    /// error. --mic-test counted bytes and passed happily on a dead mic.
+    private(set) var sessionPeak: Float = 0
 
     /// Called on the audio thread. Keep the work in here small.
     var onPCM: ((Data) -> Void)?
@@ -58,6 +65,7 @@ final class AudioCapture {
         buildGraph()
         converter?.reset()
         capturing = true
+        sessionPeak = 0
         guard !engine.isRunning else { return }
         do {
             try engine.start()
@@ -92,6 +100,34 @@ final class AudioCapture {
         }
     }
 
+    /// The name macOS shows for the current default input.
+    ///
+    /// Logged because the format alone cannot tell you *which* microphone you are recording from,
+    /// and "48000Hz x1" looks identical whether it is the built-in mic or a Bluetooth headset that
+    /// happens to be handing over silence. One session of "0 chars" was spent looking at the network
+    /// before anybody thought to ask which device was selected; it was an earbud called 🫥.
+    static var inputDeviceName: String {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultInputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var device = AudioDeviceID(0)
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address,
+                                         0, nil, &size, &device) == noErr else { return "?" }
+        var nameAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioObjectPropertyName,
+            mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        // CoreAudio hands back a +1 string, so it goes through Unmanaged — taking the address of a
+        // `CFString` var instead is what the compiler warns about, and it warns for a good reason.
+        var name: Unmanaged<CFString>?
+        size = UInt32(MemoryLayout<CFString?>.size)
+        let status = withUnsafeMutablePointer(to: &name) {
+            AudioObjectGetPropertyData(device, &nameAddress, 0, nil, &size, $0)
+        }
+        guard status == noErr, let name else { return "?" }
+        return name.takeRetainedValue() as String
+    }
+
     func stop() {
         capturing = false
         if engine.isRunning { engine.stop() }
@@ -124,7 +160,7 @@ final class AudioCapture {
             self?.handle(buffer)
         }
         tapInstalled = true
-        L("audio input: \(format.sampleRate)Hz x\(format.channelCount) -> 16000Hz mono s16le")
+        L("audio input: \(Self.inputDeviceName) · \(format.sampleRate)Hz x\(format.channelCount) -> 16000Hz mono s16le")
     }
 
     /// A brand new engine, with the tap and the observer moved across.
@@ -203,7 +239,9 @@ final class AudioCapture {
         // returns nil there, and the waveform sat at zero forever while transcription worked
         // perfectly — a dead meter that looks like a dead app. Post-conversion there is exactly one
         // format to handle.
-        onLevel?(Self.level(int16[0], frames: Int(out.frameLength)))
+        let lvl = Self.level(int16[0], frames: Int(out.frameLength))
+        if lvl > sessionPeak { sessionPeak = lvl }
+        onLevel?(lvl)
         onPCM?(Data(bytes: int16[0], count: Int(out.frameLength) * 2))
     }
 

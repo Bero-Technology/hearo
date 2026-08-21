@@ -256,9 +256,23 @@ final class DictationEngine: ObservableObject {
         // Last line of defence for the words Soniox still gets wrong despite the term list.
         let text = Vocabulary.applyCorrections(raw.trimmed, using: config.corrections).trimmed
         guard !text.isEmpty else {
+            // Say whether the microphone actually heard anything, because "没听到内容" reads as
+            // "you did not speak" and one of its causes is that the app was handed silence.
+            //
+            // macOS does not报错 when a process lacks the microphone grant, or when something else
+            // has taken the device: it hands over a stream of zeroes. Bytes flow, the socket is
+            // healthy, the transcriber politely returns nothing, and every number in the log looks
+            // fine. The peak is the one that does not.
+            let peak = capture.sessionPeak
+            let device = AudioCapture.inputDeviceName
+            L(String(format: "microphone peak this session: %.4f (%@)%@", peak, device,
+                     peak < 0.001 ? "  ← 全程静音：不是没说话，是没录到" : ""))
             // Reporting "heard nothing" when the socket never opened sends people looking at
             // their microphone instead of at the actual problem.
-            fail(everConnected ? "没听到内容" : "没连上转写服务")
+            // Naming the device is the whole point: the person needs to know *which* microphone
+            // stayed quiet, because the fix is in System Settings and not in this app.
+            fail(everConnected ? (peak < 0.001 ? "「\(device)」没有声音 · 换个输入设备" : "没听到内容")
+                               : "没连上转写服务")
             return
         }
 
