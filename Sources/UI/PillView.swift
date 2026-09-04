@@ -237,7 +237,8 @@ struct Waveform: View {
 
     private static func idleLevels(at time: TimeInterval) -> [CGFloat] {
         (0..<Design.barCount).map { i in
-            0.10 + 0.09 * CGFloat(sin(time * 2.6 + Double(i) * 0.52) * 0.5 + 0.5)
+            let wave: Double = sin(time * 2.6 + Double(i) * 0.52) * 0.5 + 0.5
+            return CGFloat(0.10 + 0.09 * wave)
         }
     }
 }
