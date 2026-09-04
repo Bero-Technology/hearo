@@ -357,6 +357,11 @@ struct SettingsView: View {
                         get: { store.config.endpointDetection },
                         set: { store.config.endpointDetection = $0 }
                     ))
+                    Toggle("说话时把系统音量调到 0", isOn: Binding(
+                        get: { store.config.silenceOutputWhileDictating },
+                        set: { store.config.silenceOutputWhileDictating = $0 }
+                    ))
+                    caption("不是暂停，是把当前输出设备的音量拧到 0，说完拧回原来的数。默认开：它不需要判断「有没有东西在响」，也不需要任何权限，写下去的和写回来的是同一个数。说话中途你自己动了音量，就不再动它。HDMI、AirPlay 这类音量在硬件里的设备改用静音。")
                     Toggle("说话时先把正在放的东西暂停", isOn: Binding(
                         get: { store.config.pauseMediaWhileDictating },
                         set: { store.config.pauseMediaWhileDictating = $0 }

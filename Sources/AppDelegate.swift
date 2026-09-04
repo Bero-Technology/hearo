@@ -91,6 +91,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Quitting mid-dictation must not leave your music paused with nothing left running to
         // start it again.
         MediaPauser.shared.resumeIfPaused()
+        VolumeDucker.shared.restore()
     }
 
     /// `open -a Hearo`, or a click on the Dock icon, opens settings.
