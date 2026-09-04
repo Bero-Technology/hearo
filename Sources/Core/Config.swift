@@ -252,6 +252,13 @@ struct AppConfig: Codable, Equatable {
     /// on the page you were about to record. See MediaPauser.
     var pauseMediaWhileDictating = false
 
+    /// Turn the output device down to 0 while you talk, and put it back when you stop.
+    ///
+    /// On by default, which the setting above is not, and the difference is the whole point: this
+    /// one never has to answer "is something playing" or "who owns Now Playing". It writes a number
+    /// and writes it back. Nothing to misfire, nothing to authorise. See VolumeDucker.
+    var silenceOutputWhileDictating = true
+
     /// Legacy plain list, migrated into VocabularyStore on first launch and then left empty.
     var vocabulary: [String] = []
     /// Read the focused window through the Accessibility API and hint Soniox with the names
@@ -319,6 +326,7 @@ struct AppConfig: Codable, Equatable {
         keepHistory = try c.decodeIfPresent(Bool.self, forKey: .keepHistory) ?? d.keepHistory
         historyLimit = try c.decodeIfPresent(Int.self, forKey: .historyLimit) ?? d.historyLimit
         pauseMediaWhileDictating = try c.decodeIfPresent(Bool.self, forKey: .pauseMediaWhileDictating) ?? d.pauseMediaWhileDictating
+        silenceOutputWhileDictating = try c.decodeIfPresent(Bool.self, forKey: .silenceOutputWhileDictating) ?? d.silenceOutputWhileDictating
         vocabulary = try c.decodeIfPresent([String].self, forKey: .vocabulary) ?? d.vocabulary
         contextNotes = try c.decodeIfPresent(String.self, forKey: .contextNotes) ?? d.contextNotes
         corrections = try c.decodeIfPresent([Correction].self, forKey: .corrections) ?? d.corrections
