@@ -128,8 +128,12 @@ struct WelcomeView: View {
     private var usageStep: some View {
         step(number: 3, title: "怎么用", done: false) {
             VStack(alignment: .leading, spacing: 7) {
-                usageLine(store.config.hotkey.display, "按住说话，松手插入")
-                usageLine("轻点一下", "免手持模式，一直听，再点一下结束")
+                if let hold = store.config.holdHotkeys.first {
+                    usageLine(hold.display, "按住说话，松手插入")
+                }
+                if let toggle = store.config.toggleHotkeys.first {
+                    usageLine(toggle.display, "免手持：按一下一直听，再按一下结束")
+                }
                 usageLine("⌘⇧H", "翻听写历史")
             }
         }

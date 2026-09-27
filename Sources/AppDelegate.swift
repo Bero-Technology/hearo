@@ -13,8 +13,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var subscriptions: Set<AnyCancellable> = []
     private var signalSources: [DispatchSourceSignal] = []
 
-    // Hotkey press bookkeeping: a short press means "hands-free", a long press is push-to-talk.
-    private var pressedAt: Date?
+    // Hotkey press bookkeeping: a hold key is down and owes an end when it comes back up.
+    private var holding = false
     private var pressConsumedByStop = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -39,7 +39,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         HotkeyManager.shared.onPress = { [weak self] in self?.hotkeyPressed() }
         HotkeyManager.shared.onRelease = { [weak self] in self?.hotkeyReleased() }
         HotkeyManager.shared.onToggle = { [weak self] in self?.hotkeyToggled() }
-        HotkeyManager.shared.register(ConfigStore.shared.config.hotkey)
+        HotkeyManager.shared.register(
+            hold: ConfigStore.shared.config.holdHotkeys, toggle: ConfigStore.shared.config.toggleHotkeys
+        )
 
         engine.$phase
             .removeDuplicates()
@@ -78,7 +80,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 if !ConfigStore.shared.isConfigured { self.openWelcome() }
             }
             .store(in: &subscriptions)
-        L("\(AppInfo.name) \(AppInfo.version) ready · hotkey \(ConfigStore.shared.config.hotkey.display)")
+        L("\(AppInfo.name) \(AppInfo.version) ready · hotkeys \(ConfigStore.shared.config.allHotkeys.map(\.display))")
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -123,7 +125,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func hotkeyPressed() {
         if engine.isActive {
             if engine.mode == .toggle {
-                // Second tap ends the hands-free session.
+                // A hold key during hands-free ends it, like the hands-free key would.
                 engine.end()
                 pressConsumedByStop = true
             }
@@ -133,40 +135,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // and it says so; this line refused .finalizing a beat earlier and in total silence, so a
         // press landing within the 2.5s finalize window produced no pill, no sound and no log —
         // indistinguishable from the hotkey never firing at all. One decision, one place, out loud.
-        pressedAt = Date()
+        holding = true
         engine.begin(mode: .hold)
     }
 
+    /// Letting go of a hold key ends the session, however short. A short press used to switch into
+    /// hands free instead, which made the key do two things depending on timing nobody can see;
+    /// hands free has its own shortcut now.
     private func hotkeyReleased() {
         if pressConsumedByStop {
             pressConsumedByStop = false
-            pressedAt = nil
             return
         }
-        guard let pressedAt else { return }
-        self.pressedAt = nil
-        // The fn tap only reports a hold that already outlived its own threshold, so measuring
-        // again here would measure the wrong thing: the clock starts when the hold was *confirmed*,
-        // not when the key went down, and every short sentence would be reclassified as a tap.
-        guard !HotkeyManager.shared.preQualifiedHold else {
-            engine.end()
-            return
-        }
-        let heldMs = Date().timeIntervalSince(pressedAt) * 1000
-        if heldMs < Double(ConfigStore.shared.config.holdThresholdMs) {
-            // Too quick to be speech: treat it as "start and keep listening".
-            engine.switchToToggleMode()
-        } else {
-            engine.end()
-        }
+        guard holding else { return }
+        holding = false
+        engine.end()
     }
 
-    /// fn+Space: hands free, whatever is currently happening.
+    /// The hands-free key.
     ///
     /// Three cases, one key: nothing running starts a hands-free session; a hold in progress keeps
     /// its words and stops needing the key held down; a hands-free session already running stops.
     private func hotkeyToggled() {
-        pressedAt = nil
+        holding = false
         pressConsumedByStop = false
         guard engine.isActive else {
             engine.begin(mode: .toggle)
@@ -378,7 +369,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        let hotkey = ConfigStore.shared.config.hotkey.display
+        let config = ConfigStore.shared.config
+        let holdKeys = config.holdHotkeys.map(\.display).joined(separator: " 或 ")
+        let toggleKeys = config.toggleHotkeys.map(\.display).joined(separator: " 或 ")
 
         if engine.isActive {
             add(to: menu, title: "停止并插入", action: #selector(stopDictation))
@@ -389,12 +382,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Two different things to say, and the bad news comes first: a hotkey another app already
         // owns makes this whole app look broken and silent, so it is said here rather than only in
         // a settings window nobody has a reason to open.
-        let holds = ConfigStore.shared.config.fnHoldToTalk && ConfigStore.shared.config.hotkey.usesFn
         let title: String
         if !HotkeyManager.shared.isRegistered {
-            title = "⚠︎ \(hotkey) 被别的 App 占用了 —— 到设置里换一个"
+            title = "⚠︎ 快捷键都用不了 —— 到设置里换一个"
         } else {
-            title = holds ? "按住 fn 说话 · \(hotkey) 免手持" : "按住 \(hotkey) 说话"
+            title = [
+                holdKeys.isEmpty ? nil : "按住 \(holdKeys) 说话",
+                toggleKeys.isEmpty ? nil : "\(toggleKeys) 免手持",
+            ].compactMap { $0 }.joined(separator: " · ")
         }
         let hint = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         hint.isEnabled = false

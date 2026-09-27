@@ -4,7 +4,7 @@ import Foundation
 
 // MARK: - Hotkey spec
 
-struct HotkeySpec: Codable, Equatable {
+struct HotkeySpec: Codable, Hashable {
     /// Virtual key code (kVK_*).
     var keyCode: UInt32
     /// Carbon modifier mask (cmdKey | optionKey | ...).
@@ -31,14 +31,25 @@ struct HotkeySpec: Codable, Equatable {
 
     /// ⌘` — Grave is kVK_ANSI_Grave (0x32).
     static let fallback = HotkeySpec(keyCode: UInt32(kVK_ANSI_Grave), modifiers: UInt32(cmdKey))
-    /// fn + Space. Nothing else on the keyboard is this easy to hold while talking, and macOS
+    /// fn + Space. Nothing else on the keyboard is this easy to reach without looking, and macOS
     /// ships no default binding for it.
     static let fnSpace = HotkeySpec(keyCode: UInt32(kVK_Space), modifiers: 0, usesFn: true)
+    /// fn on its own, held. No key code: fn never arrives as a key, only as a modifier change.
+    static let fnAlone = HotkeySpec(keyCode: noKey, modifiers: 0, usesFn: true)
+    static let noKey: UInt32 = 0xFFFF
 
     /// Needs the event tap rather than Carbon.
     var needsEventTap: Bool { usesFn }
+    var isFnAlone: Bool { usesFn && keyCode == Self.noKey }
+    /// fn plus a key: fn+Space.
+    var isFnChord: Bool { usesFn && keyCode != Self.noKey }
+
+    /// A single key with no modifier at all, e.g. `. Held to talk, tapped to type — see
+    /// BareKeyHoldTap.
+    var isBareKey: Bool { !usesFn && modifiers == 0 }
 
     var display: String {
+        if isFnAlone { return "fn" }
         var s = ""
         // A word rather than a glyph, and spaced, because "fnSpace" is unreadable.
         if usesFn { s += "fn " }
@@ -211,12 +222,14 @@ struct AppConfig: Codable, Equatable {
     var tokenEndpoint = ""
     var model = "stt-rt-v5"
     var languageHints = ["zh", "en"]
-    var hotkey = HotkeySpec.fallback
+    /// Hold one of these to talk; letting go ends it. Nothing else — a short press is a short
+    /// dictation, not a switch into another mode.
+    var holdHotkeys = [HotkeySpec.fallback]
+    /// Press one of these once to start listening hands free, press again to stop.
+    var toggleHotkeys: [HotkeySpec] = []
     /// Paste the transcript into whatever app had focus. Falls back to clipboard-only
     /// when Accessibility permission is missing.
     var autoInsert = true
-    /// Press shorter than this = "tap" -> hands-free (toggle) mode. Longer = push-to-talk.
-    var holdThresholdMs = 350
     var endpointDetection = true
     var launchAtLogin = false
     /// Keep a local record of what you dictated.
@@ -274,8 +287,6 @@ struct AppConfig: Codable, Equatable {
     /// me?"). The finished message still shows in every mode.
     var pillDetail = PillDetail.hidden
     var pillStyle = PillStyle.wave
-    /// Hold fn on its own to talk; fn+Space stays hands-free.
-    var fnHoldToTalk = true
     var waveformTint = WaveformTint.auto
     /// Two hex colours for `.custom`. Empty until somebody picks.
     var waveformColors: [String] = []
@@ -300,6 +311,23 @@ struct AppConfig: Codable, Equatable {
     /// expand into a sentence.
     var polishMinChars = 12
 
+    private enum LegacyKeys: String, CodingKey { case hotkey, fnHoldToTalk }
+
+    /// Before there were two lists there was one shortcut doing both jobs, told apart by how long
+    /// it was held — plus, for fn+Space, a switch for "holding fn alone also talks". Split it the
+    /// way it was being used: fn+Space was always the hands-free key, fn alone the held one; a
+    /// ⌘/⌥ combo was mostly held.
+    private static func migrateHotkeys(from decoder: Decoder) throws -> ([HotkeySpec], [HotkeySpec]) {
+        let c = try decoder.container(keyedBy: LegacyKeys.self)
+        let old = try c.decodeIfPresent(HotkeySpec.self, forKey: .hotkey) ?? .fallback
+        guard old.usesFn else { return ([old], []) }
+        let fnHold = try c.decodeIfPresent(Bool.self, forKey: .fnHoldToTalk) ?? true
+        return (fnHold ? [.fnAlone] : [], [old])
+    }
+
+    /// Every shortcut, for the places that name one: the hold keys first.
+    var allHotkeys: [HotkeySpec] { holdHotkeys + toggleHotkeys }
+
     // Hand-rolled so a config.json written by an older build never fails to load.
     init() {}
 
@@ -309,9 +337,13 @@ struct AppConfig: Codable, Equatable {
         tokenEndpoint = try c.decodeIfPresent(String.self, forKey: .tokenEndpoint) ?? d.tokenEndpoint
         model = try c.decodeIfPresent(String.self, forKey: .model) ?? d.model
         languageHints = try c.decodeIfPresent([String].self, forKey: .languageHints) ?? d.languageHints
-        hotkey = try c.decodeIfPresent(HotkeySpec.self, forKey: .hotkey) ?? d.hotkey
+        if let hold = try c.decodeIfPresent([HotkeySpec].self, forKey: .holdHotkeys) {
+            holdHotkeys = hold
+            toggleHotkeys = try c.decodeIfPresent([HotkeySpec].self, forKey: .toggleHotkeys) ?? []
+        } else {
+            (holdHotkeys, toggleHotkeys) = try Self.migrateHotkeys(from: decoder)
+        }
         autoInsert = try c.decodeIfPresent(Bool.self, forKey: .autoInsert) ?? d.autoInsert
-        holdThresholdMs = try c.decodeIfPresent(Int.self, forKey: .holdThresholdMs) ?? d.holdThresholdMs
         endpointDetection = try c.decodeIfPresent(Bool.self, forKey: .endpointDetection) ?? d.endpointDetection
         launchAtLogin = try c.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? d.launchAtLogin
         showDockIcon = try c.decodeIfPresent(Bool.self, forKey: .showDockIcon) ?? d.showDockIcon
@@ -326,7 +358,6 @@ struct AppConfig: Codable, Equatable {
         learnFromEdits = try c.decodeIfPresent(Bool.self, forKey: .learnFromEdits) ?? d.learnFromEdits
         pillDetail = try c.decodeIfPresent(PillDetail.self, forKey: .pillDetail) ?? d.pillDetail
         pillStyle = try c.decodeIfPresent(PillStyle.self, forKey: .pillStyle) ?? d.pillStyle
-        fnHoldToTalk = try c.decodeIfPresent(Bool.self, forKey: .fnHoldToTalk) ?? d.fnHoldToTalk
         showPet = try c.decodeIfPresent(Bool.self, forKey: .showPet) ?? d.showPet
         waveformTint = try c.decodeIfPresent(WaveformTint.self, forKey: .waveformTint) ?? d.waveformTint
         waveformColors = try c.decodeIfPresent([String].self, forKey: .waveformColors) ?? d.waveformColors

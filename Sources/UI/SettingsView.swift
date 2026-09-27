@@ -76,6 +76,7 @@ struct SettingsView: View {
     }
     @State private var keyCheck: WelcomeView.KeyCheck = .idle
     @State private var copiedResetCommand = false
+    @State private var addingHotkey: HotkeyManager.Role?
 
     private let allLanguages: [(code: String, name: String)] = [
         ("zh", "中文"), ("en", "English"), ("ja", "日本語"), ("ko", "한국어"),
@@ -88,46 +89,11 @@ struct SettingsView: View {
                 title
 
                 section("快捷键") {
-                    HStack(spacing: 12) {
-                        HotkeyRecorder(spec: Binding(
-                            get: { store.config.hotkey },
-                            set: { store.config.hotkey = $0; register() }
-                        ))
-                        .frame(width: 128, height: 24)
-                        // A missing prerequisite is not an error. A red triangle here reads as
-                        // "something broke", which is exactly the wrong message for "this combo
-                        // needs one permission you have not given yet".
-                        if let problem = HotkeyManager.shared.problem {
-                            Text(problem.message)
-                                .font(Design.metaFont)
-                                .foregroundStyle(.secondary)
-                            if problem == .needsPermission {
-                                Button("授权", action: requestTrust)
-                                    .controlSize(.small)
-                            }
-                        }
-                    }
-                    // One click, because macOS itself swallows some chords before a recorder view
-                    // ever sees them — fn+Space among them, on some keyboard layouts.
-                    HStack(spacing: 6) {
-                        ForEach(presets, id: \.label) { preset in
-                            presetChip(preset)
-                        }
-                    }
-                    caption(store.config.fnHoldToTalk && store.config.hotkey.usesFn
-                        ? "按住 fn 说话，松手插入。fn+空格进入免手持模式，再按一次结束。"
-                        : "按住说话，松手插入。快速点一下进入免手持模式，再点一下结束。")
-
-                    if store.config.hotkey.usesFn {
-                        Toggle("按住 fn 就能说话", isOn: Binding(
-                            get: { store.config.fnHoldToTalk },
-                            set: {
-                                store.config.fnHoldToTalk = $0
-                                HotkeyManager.shared.register(store.config.hotkey)
-                            }
-                        ))
-                        caption("关掉的话，fn 只作为组合键的一半，不会单独触发听写。如果 fn 在系统里还管着切换输入法，就把它关掉。")
-                    }
+                    // Two groups, because they are two different keys doing two different things —
+                    // the Typeless layout. One row per shortcut; click a row to re-record it.
+                    hotkeyGroup(.hold)
+                    hotkeyGroup(.toggle)
+                        .padding(.top, 10)
                 }
 
                 section("Soniox") {
@@ -444,8 +410,8 @@ struct SettingsView: View {
         // permission publisher rather than a timer of its own: one thing polls, everything else
         // reacts to it, and the settings window can no longer disagree with the hotkey manager.
         .onReceive(permissions.$accessibility.removeDuplicates()) { trusted in
-            guard trusted, HotkeyManager.shared.problem == .needsPermission else { return }
-            HotkeyManager.shared.register(store.config.hotkey)
+            guard trusted, HotkeyManager.shared.needsPermission else { return }
+            HotkeyManager.shared.register(hold: store.config.holdHotkeys, toggle: store.config.toggleHotkeys)
             hotkeyStatus = HotkeyManager.shared.isRegistered ? "" : "这个组合键被占用了，换一个"
         }
     }
@@ -526,19 +492,138 @@ struct SettingsView: View {
             .fixedSize(horizontal: false, vertical: true)
     }
 
-    private var presets: [(label: String, spec: HotkeySpec)] {
-        [
-            ("fn + 空格", .fnSpace),
-            ("⌥ 空格", HotkeySpec(keyCode: UInt32(kVK_Space), modifiers: UInt32(optionKey))),
-            ("⌘ `", .fallback),
-        ]
+    private func hotkeys(_ role: HotkeyManager.Role) -> [HotkeySpec] {
+        role == .hold ? store.config.holdHotkeys : store.config.toggleHotkeys
     }
 
-    private func presetChip(_ preset: (label: String, spec: HotkeySpec)) -> some View {
-        let selected = store.config.hotkey == preset.spec
+    /// A shortcut lives in one group only: the same key cannot both hold and toggle. Putting it in
+    /// one takes it out of the other.
+    private func setHotkeys(_ list: [HotkeySpec], for role: HotkeyManager.Role) {
+        var seen: Set<HotkeySpec> = []
+        let unique = list.filter { seen.insert($0).inserted }
+        if role == .hold {
+            store.config.holdHotkeys = unique
+            store.config.toggleHotkeys.removeAll { unique.contains($0) }
+        } else {
+            store.config.toggleHotkeys = unique
+            store.config.holdHotkeys.removeAll { unique.contains($0) }
+        }
+        register()
+    }
+
+    @ViewBuilder
+    private func hotkeyGroup(_ role: HotkeyManager.Role) -> some View {
+        let list = hotkeys(role)
+        VStack(alignment: .leading, spacing: 8) {
+            Text(role == .hold ? "按住说话" : "免手持")
+                .font(.system(size: 12, weight: .semibold))
+            caption(role == .hold
+                ? "按住说话，松手就插入。"
+                : "按一下开始，一直听；再按一下结束并插入。")
+            ForEach(Array(list.enumerated()), id: \.element) { index, spec in
+                hotkeyRow(role: role, index: index, spec: spec)
+            }
+            if addingHotkey == role {
+                HotkeyRecorder(
+                    spec: Binding(get: { .fallback }, set: { spec in
+                        addingHotkey = nil
+                        setHotkeys(hotkeys(role) + [spec], for: role)
+                    }),
+                    accepts: { HotkeyManager.accepts($0, as: role) },
+                    rejectHint: role == .hold ? "fn 组合按不住" : "要带 ⌘⌥⌃⇧",
+                    startsRecording: true,
+                    onCancel: { addingHotkey = nil }
+                )
+                .frame(width: 128, height: 24)
+            } else {
+                Button {
+                    addingHotkey = role
+                } label: {
+                    Label(list.isEmpty ? "设一个" : "再加一个", systemImage: "plus")
+                        .font(Design.metaFont)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+            }
+            // One click, because macOS itself swallows some keys before a recorder view ever sees
+            // them — fn on its own always, fn+Space on some keyboard layouts.
+            HStack(spacing: 6) {
+                ForEach(presets(role), id: \.label) { preset in
+                    presetChip(preset, role: role)
+                }
+            }
+            if role == .hold, let bare = list.first(where: \.isBareKey) {
+                caption("单个键（\(bare.display)）要按住一小会儿才开始，快速点一下照常打字。")
+            }
+            if role == .hold, list.contains(.fnAlone) {
+                caption("如果 fn 在系统里还管着切换输入法或表情，按住 fn 会和它打架，换个键就好。")
+            }
+        }
+    }
+
+    private func hotkeyRow(role: HotkeyManager.Role, index: Int, spec: HotkeySpec) -> some View {
+        HStack(spacing: 12) {
+            HotkeyRecorder(
+                spec: Binding(get: { spec }, set: { new in
+                    var list = hotkeys(role)
+                    guard list.indices.contains(index) else { return }
+                    list[index] = new
+                    setHotkeys(list, for: role)
+                }),
+                accepts: { HotkeyManager.accepts($0, as: role) },
+                rejectHint: role == .hold ? "fn 组合按不住" : "要带 ⌘⌥⌃⇧"
+            )
+            .frame(width: 128, height: 24)
+            // A missing prerequisite is not an error. A red triangle here reads as "something
+            // broke", which is exactly the wrong message for "this needs one permission you have
+            // not given yet".
+            if let problem = HotkeyManager.shared.problems[spec] {
+                Text(problem.message)
+                    .font(Design.metaFont)
+                    .foregroundStyle(.secondary)
+                if problem == .needsPermission {
+                    Button("授权", action: requestTrust)
+                        .controlSize(.small)
+                }
+            }
+            // The last shortcut of all stays, so there is always a way in.
+            if store.config.allHotkeys.count > 1 {
+                Button {
+                    var list = hotkeys(role)
+                    list.remove(at: index)
+                    setHotkeys(list, for: role)
+                } label: {
+                    Image(systemName: "minus.circle")
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help("去掉这个快捷键")
+            }
+        }
+    }
+
+    private func presets(_ role: HotkeyManager.Role) -> [(label: String, spec: HotkeySpec)] {
+        switch role {
+        case .hold:
+            return [
+                ("fn", .fnAlone),
+                ("`", HotkeySpec(keyCode: UInt32(kVK_ANSI_Grave), modifiers: 0)),
+                ("⌘ `", .fallback),
+            ]
+        case .toggle:
+            return [
+                ("fn + 空格", .fnSpace),
+                ("⌥ 空格", HotkeySpec(keyCode: UInt32(kVK_Space), modifiers: UInt32(optionKey))),
+                ("⌘ `", .fallback),
+            ]
+        }
+    }
+
+    private func presetChip(_ preset: (label: String, spec: HotkeySpec), role: HotkeyManager.Role) -> some View {
+        let selected = hotkeys(role).contains(preset.spec)
         return Button {
-            store.config.hotkey = preset.spec
-            register()
+            guard !selected else { return }
+            setHotkeys(hotkeys(role) + [preset.spec], for: role)
         } label: {
             Text(preset.label)
                 .font(Design.metaFont)
@@ -630,7 +715,7 @@ struct SettingsView: View {
     }
 
     private func register() {
-        HotkeyManager.shared.register(store.config.hotkey)
+        HotkeyManager.shared.register(hold: store.config.holdHotkeys, toggle: store.config.toggleHotkeys)
         // Permission state has its own watcher now; what this has to refresh is whether the
         // combination it just tried to claim was actually free.
         hotkeyStatus = HotkeyManager.shared.isRegistered ? "" : "这个组合键被占用了，换一个"

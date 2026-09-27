@@ -166,9 +166,54 @@ check("a pre-fn config still decodes",
       "⌥Space")
 
 let legacyConfig = #"{"hotkey":{"keyCode":50,"modifiers":256},"model":"stt-rt-v5"}"#
-check("a pre-fn AppConfig still decodes",
-      (try? JSONDecoder().decode(AppConfig.self, from: Data(legacyConfig.utf8)))?.hotkey.display ?? "threw",
-      "⌘`")
+check("a one-hotkey ⌘` config becomes a hold key",
+      {
+          guard let c = try? JSONDecoder().decode(AppConfig.self, from: Data(legacyConfig.utf8)) else { return "threw" }
+          return "\(c.holdHotkeys.map(\.display))/\(c.toggleHotkeys.map(\.display))"
+      }(),
+      #"["⌘`"]/[]"#)
+
+// fn+Space used to be both: hold fn to talk, fn+Space for hands free. Split along those lines.
+let legacyFn = #"{"hotkey":{"keyCode":49,"modifiers":0,"usesFn":true},"fnHoldToTalk":true}"#
+check("a one-hotkey fn config splits into hold fn + fn Space",
+      {
+          guard let c = try? JSONDecoder().decode(AppConfig.self, from: Data(legacyFn.utf8)) else { return "threw" }
+          return "\(c.holdHotkeys.map(\.display))/\(c.toggleHotkeys.map(\.display))"
+      }(),
+      #"["fn"]/["fn Space"]"#)
+
+check("hold fn switched off stays off",
+      {
+          let json = #"{"hotkey":{"keyCode":49,"modifiers":0,"usesFn":true},"fnHoldToTalk":false}"#
+          guard let c = try? JSONDecoder().decode(AppConfig.self, from: Data(json.utf8)) else { return "threw" }
+          return "\(c.holdHotkeys.count)/\(c.toggleHotkeys.count)"
+      }(),
+      "0/1")
+
+check("both lists survive a round trip",
+      {
+          var config = AppConfig()
+          config.holdHotkeys = [HotkeySpec(keyCode: 50, modifiers: 0), .fnAlone]
+          config.toggleHotkeys = [.fallback]
+          guard let data = try? JSONEncoder().encode(config),
+                let back = try? JSONDecoder().decode(AppConfig.self, from: data) else { return "threw" }
+          return back.allHotkeys.map(\.display).joined(separator: ",")
+      }(),
+      "`,fn,⌘`")
+
+// A bare key cannot be a hands-free key — tapping it types it. fn+Space has no "held".
+check("each role refuses what it cannot deliver",
+      [
+          HotkeyManager.accepts(HotkeySpec(keyCode: 50, modifiers: 0), as: .hold),
+          HotkeyManager.accepts(HotkeySpec(keyCode: 50, modifiers: 0), as: .toggle),
+          HotkeyManager.accepts(.fnAlone, as: .hold),
+          HotkeyManager.accepts(.fnAlone, as: .toggle),
+          HotkeyManager.accepts(.fnSpace, as: .hold),
+          HotkeyManager.accepts(.fnSpace, as: .toggle),
+          HotkeyManager.accepts(.fallback, as: .hold),
+          HotkeyManager.accepts(.fallback, as: .toggle),
+      ].map { $0 ? "y" : "n" }.joined(),
+      "ynynnyyy")
 
 check("fn round-trips through JSON",
       {
@@ -190,6 +235,10 @@ check("carbon modifiers map to cg flags",
           return "\(spec.cgModifiers.contains(.maskCommand))/\(spec.cgModifiers.contains(.maskAlternate))/\(spec.cgModifiers.contains(.maskShift))"
       }(),
       "true/true/false")
+
+check("a bare ` is a bare key, ⌘` is not",
+      "\(HotkeySpec(keyCode: 50, modifiers: 0).isBareKey)/\(HotkeySpec.fallback.isBareKey)/\(HotkeySpec.fnSpace.isBareKey)",
+      "true/false/false")
 
 // NSEvent sets .function for arrows and F-keys whether or not fn is held, so the recorder can
 // only read "fn is down" off that flag for other keys.

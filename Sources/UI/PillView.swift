@@ -245,6 +245,10 @@ struct Waveform: View {
 /// Shown inside the pill in hands-free mode so the way out is always visible.
 enum HotkeyHint {
     @MainActor static var current: String {
-        "\(ConfigStore.shared.config.hotkey.display) 结束"
+        // The hands-free key ends it; so does any hold key, which is the only way out when no
+        // hands-free key is set (a session started from the menu).
+        let config = ConfigStore.shared.config
+        guard let key = (config.toggleHotkeys + config.holdHotkeys).first else { return "点菜单栏结束" }
+        return "\(key.display) 结束"
     }
 }

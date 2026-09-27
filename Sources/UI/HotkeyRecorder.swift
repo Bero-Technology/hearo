@@ -6,10 +6,22 @@ import SwiftUI
 /// "move focus to next window"), so changing the hotkey has to be trivial.
 struct HotkeyRecorder: NSViewRepresentable {
     @Binding var spec: HotkeySpec
+    /// Whether this row can use a key at all. A refused key beeps and says why, and the recorder
+    /// keeps listening for another.
+    var accepts: (HotkeySpec) -> Bool = { _ in true }
+    var rejectHint = ""
+    /// Opens already listening — the "再加一个" row, where the click that asked for it was the click.
+    var startsRecording = false
+    /// Escape, or focus went elsewhere, before anything was pressed.
+    var onCancel: (() -> Void)?
 
     func makeNSView(context: Context) -> RecorderView {
         let view = RecorderView()
         view.onCapture = { spec = $0 }
+        view.accepts = accepts
+        view.rejectHint = rejectHint
+        view.onCancel = onCancel
+        view.startsRecording = startsRecording
         view.spec = spec
         return view
     }
@@ -21,9 +33,15 @@ struct HotkeyRecorder: NSViewRepresentable {
 
     final class RecorderView: NSView {
         var onCapture: ((HotkeySpec) -> Void)?
+        var onCancel: (() -> Void)?
+        var accepts: (HotkeySpec) -> Bool = { _ in true }
+        var rejectHint = ""
+        /// The last key was refused; shown until the next one.
+        private var rejected = false { didSet { needsDisplay = true } }
+        var startsRecording = false
         var spec: HotkeySpec = .fallback
         private var recording = false {
-            didSet { needsDisplay = true }
+            didSet { rejected = false; needsDisplay = true }
         }
 
         override var acceptsFirstResponder: Bool { true }
@@ -34,8 +52,16 @@ struct HotkeyRecorder: NSViewRepresentable {
             window?.makeFirstResponder(self)
         }
 
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard startsRecording, let window else { return }
+            startsRecording = false
+            recording = true
+            window.makeFirstResponder(self)
+        }
+
         override func resignFirstResponder() -> Bool {
-            recording = false
+            if recording { recording = false; onCancel?() }
             return true
         }
 
@@ -57,6 +83,7 @@ struct HotkeyRecorder: NSViewRepresentable {
         private func capture(_ event: NSEvent) {
             if event.keyCode == UInt16(kVK_Escape) {
                 recording = false
+                onCancel?()
                 return
             }
             let modifiers = HotkeySpec.carbonModifiers(from: event.modifierFlags)
@@ -64,11 +91,16 @@ struct HotkeyRecorder: NSViewRepresentable {
             // physically held" for keys that are not themselves function keys.
             let usesFn = event.modifierFlags.contains(.function)
                 && !KeyNames.isFunctionKey(UInt32(event.keyCode))
-            // A bare key would fire while typing; require at least one modifier.
-            guard modifiers != 0 || usesFn else { NSSound.beep(); return }
+            // A bare key is allowed: it only counts once held, and a quick tap still types it.
             let captured = HotkeySpec(
                 keyCode: UInt32(event.keyCode), modifiers: modifiers, usesFn: usesFn
             )
+            guard accepts(captured) else {
+                NSSound.beep()
+                rejected = true
+                return
+            }
+            rejected = false
             spec = captured
             recording = false
             onCapture?(captured)
@@ -83,7 +115,7 @@ struct HotkeyRecorder: NSViewRepresentable {
             path.lineWidth = 1
             path.stroke()
 
-            let label = recording ? "按下组合键…" : spec.display
+            let label = recording ? (rejected ? rejectHint : "按下快捷键…") : spec.display
             let attributes: [NSAttributedString.Key: Any] = [
                 .font: NSFont.systemFont(ofSize: 12, weight: .medium),
                 .foregroundColor: recording ? NSColor.controlAccentColor : NSColor.labelColor,
