@@ -485,7 +485,7 @@ Hearo --import <路径>           # 从文件夹或压缩包装一个角色
 Hearo --download <id>          # 从 Live2D 官方清单下载一个
 Hearo --switch-test            # 在进程内轮换角色，验证切换真的生效
 Hearo --screen-test            # 浮窗现在会落在哪块屏、依据是什么
-Hearo --mic-test               # 开麦、换掉 engine、再开一次，验证恢复这条路是通的
+Hearo --mic-test               # 开麦、换掉 queue、再开一次，验证恢复这条路是通的、音频是实时到的
 ```
 
 `--screen-test` 有一处坑要说明：从终端跑的进程，TCC 把辅助功能权限算在终端头上，所以它

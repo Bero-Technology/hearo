@@ -1,23 +1,43 @@
+import AudioToolbox
 import AVFoundation
 import CoreAudio
 
 /// Mic -> 16 kHz mono s16le PCM, which is exactly what the Soniox realtime socket wants.
 ///
-/// The engine is built and `prepare()`d at launch and only `start()`/`stop()`ed per session,
-/// so the hotkey-to-first-sample path is ~10ms instead of ~150ms. Stopping the engine
-/// (rather than just gating the tap) is what releases the mic and clears the orange
-/// recording indicator between sessions.
+/// An input-only AudioQueue, deliberately not AVAudioEngine. On macOS the engine's input node is
+/// one half of a duplex unit whose other half is the *default output device*, and it runs on that
+/// device's clock. Measured: DJI MIC MINI at 48 kHz, speakers switched to 44.1 kHz, and
+/// `inputNode.outputFormat` reports 44.1 kHz. With Bluetooth headphones as the output, every
+/// profile switch on the headphones (music mode ↔ headset mode, 48 kHz ↔ 24 kHz) is an
+/// AVAudioEngineConfigurationChange on a microphone that never moved. The log on 2026-10-24 with
+/// AirPods Max connected: a configuration change ~3.6s into every session and another as it ended,
+/// each rebuild holding the main thread for 3–6s, and Soniox receiving 20–35% of the audio —
+/// "103KB over 12.4s" where a healthy session sends 32KB a second. That read as "Soniox got bad at
+/// Chinese" and "the app freezes after a while". It was neither: it was this file.
+///
+/// The queue is bound to one device by UID when it is made, converts to the target format itself,
+/// and has no output side for anything to change underneath it. A default-input change mid-sentence
+/// is ignored on purpose — switching microphones halfway through a sentence is never what you meant
+/// — and picked up by the next `start()`.
 final class AudioCapture {
-    /// 16 kHz mono, interleaved Int16 — Soniox `audio_format: "pcm_s16le"`.
-    private let target = AVAudioFormat(
-        commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: true
-    )!
+    /// 16 kHz mono, interleaved Int16 — Soniox `audio_format: "pcm_s16le"`. The queue resamples and
+    /// downmixes to this from whatever the device produces.
+    private var target = AudioStreamBasicDescription(
+        mSampleRate: 16_000, mFormatID: kAudioFormatLinearPCM,
+        mFormatFlags: kLinearPCMFormatFlagIsSignedInteger | kLinearPCMFormatFlagIsPacked,
+        mBytesPerPacket: 2, mFramesPerPacket: 1, mBytesPerFrame: 2,
+        mChannelsPerFrame: 1, mBitsPerChannel: 16, mReserved: 0
+    )
+    /// 50ms per buffer, four of them. Smaller is lower latency to the first callback; four is
+    /// enough that a slow callback never leaves the queue without somewhere to write.
+    private let bufferFrames: UInt32 = 800
+    private let bufferCount = 4
 
-    /// Replaceable, not a `let`. See `replaceEngine()`.
-    private var engine = AVAudioEngine()
-    private var configObserver: NSObjectProtocol?
-    private var converter: AVAudioConverter?
-    private var tapInstalled = false
+    private var queue: AudioQueueRef?
+    private var buffers: [AudioQueueBufferRef] = []
+    /// UID of the device the queue is bound to, so `start()` can tell the default has moved.
+    private var queueDevice: String?
+    private var running = false
     private var capturing = false
     /// Loudest sample seen since `start()`, so a session can say whether it heard anything at all.
     ///
@@ -26,23 +46,13 @@ final class AudioCapture {
     /// error. --mic-test counted bytes and passed happily on a dead mic.
     private(set) var sessionPeak: Float = 0
 
-    /// Called on the audio thread. Keep the work in here small.
+    /// Called on the audio queue's thread. Keep the work in here small.
     var onPCM: ((Data) -> Void)?
-    /// 0...1 perceptual level, also on the audio thread.
+    /// 0...1 perceptual level, also on the audio queue's thread.
     var onLevel: ((Float) -> Void)?
 
-    init() {
-        watchConfiguration()
-    }
-
-    /// The observer is bound to one engine object, so it has to be re-made whenever the engine is.
-    private func watchConfiguration() {
-        if let configObserver { NotificationCenter.default.removeObserver(configObserver) }
-        configObserver = NotificationCenter.default.addObserver(
-            forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
-        ) { [weak self] _ in
-            self?.reconfigure()
-        }
+    deinit {
+        if let queue { AudioQueueDispose(queue, true) }
     }
 
     func requestPermission(_ done: @escaping (Bool) -> Void) {
@@ -56,48 +66,48 @@ final class AudioCapture {
     var permission: AVAuthorizationStatus { AVCaptureDevice.authorizationStatus(for: .audio) }
     var hasPermission: Bool { permission == .authorized }
 
+    /// Makes the queue ahead of time. Creating one does not open the device — no orange dot — but
+    /// it takes the first start from ~110ms down to ~30ms.
     func prewarm() {
-        buildGraph()
-        engine.prepare()
+        if queue == nil { replaceQueue() }
     }
 
     func start() throws {
-        buildGraph()
-        converter?.reset()
-        capturing = true
+        guard !running else { return }
+        if queue == nil || queueDevice != Self.defaultInputUID { replaceQueue() }
         sessionPeak = 0
-        guard !engine.isRunning else { return }
-        do {
-            try engine.start()
-        } catch {
-            // Self-healing without waiting for a notification. AVAudioEngineConfigurationChange is
-            // supposed to announce a device change and usually does — but the failure itself is
-            // proof that the graph no longer matches the hardware, and it is proof that arrives
-            // exactly when it matters. One rebuild, one retry; a second failure is a real one and
-            // travels up to the user.
-            L("engine start failed (\(error.localizedDescription)) — rebuilding the audio graph and retrying")
-            rebuildGraph()
-            do {
-                try engine.start()
-            } catch {
-                // Last resort: throw the engine away and build a new one.
-                //
-                // Rebuilding the graph re-reads the hardware and reinstalls the tap, but it does
-                // all of that *on the same AVAudioEngine*, and after an overnight sleep that object
-                // is what is broken. Measured: an app left running for ten hours failed every press
-                // with -10868 while a process started one second later opened the very same device
-                // on the first try, with nothing else holding the microphone. Whatever survives
-                // inside the engine is not reachable from removeTap and prepare.
-                //
-                // The previous round of this bug ended at the tap's format and stopped there. That
-                // fix was real — it is still here — but "the symptom is gone from my machine today"
-                // is not the same as "the cause is gone", and this is the same symptom arriving by
-                // the other road.
-                L("still failed after a rebuild (\(error.localizedDescription)) — replacing the engine")
-                replaceEngine()
-                try engine.start()
-            }
+        capturing = true
+        var status = startQueue()
+        if status != noErr {
+            // After an overnight sleep the old engine failed every press with -10868 while a fresh
+            // process opened the same device first time. Whatever survives a sleep inside the
+            // object is not reachable from outside it, so the recovery is the same here: throw
+            // the queue away and make a new one. A second failure is a real one and goes up to
+            // the user.
+            L("audio queue start failed (\(status)) — replacing the queue and retrying")
+            replaceQueue()
+            status = startQueue()
         }
+        guard status == noErr else {
+            capturing = false
+            throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
+        }
+        running = true
+    }
+
+    func stop() {
+        capturing = false
+        guard running, let queue else { return }
+        running = false
+        // Immediate, and it is what releases the microphone and clears the recording indicator.
+        AudioQueueStop(queue, true)
+    }
+
+    private func startQueue() -> OSStatus {
+        guard let queue else { return OSStatus(kAudioQueueErr_InvalidDevice) }
+        // A stopped queue hands every buffer back; they have to be queued again before it records.
+        for buffer in buffers { AudioQueueEnqueueBuffer(queue, buffer, 0, nil) }
+        return AudioQueueStart(queue, nil)
     }
 
     /// The name macOS shows for the current default input.
@@ -107,142 +117,114 @@ final class AudioCapture {
     /// happens to be handing over silence. One session of "0 chars" was spent looking at the network
     /// before anybody thought to ask which device was selected; it was an earbud called 🫥.
     static var inputDeviceName: String {
+        guard let device = defaultInputDevice else { return "?" }
+        return string(kAudioObjectPropertyName, of: device) ?? "?"
+    }
+
+    private static var defaultInputUID: String? {
+        defaultInputDevice.flatMap { string(kAudioDevicePropertyDeviceUID, of: $0) }
+    }
+
+    private static var defaultInputDevice: AudioDeviceID? {
         var address = AudioObjectPropertyAddress(
             mSelector: kAudioHardwarePropertyDefaultInputDevice,
             mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
         var device = AudioDeviceID(0)
         var size = UInt32(MemoryLayout<AudioDeviceID>.size)
         guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address,
-                                         0, nil, &size, &device) == noErr else { return "?" }
-        var nameAddress = AudioObjectPropertyAddress(
-            mSelector: kAudioObjectPropertyName,
+                                         0, nil, &size, &device) == noErr,
+              device != AudioDeviceID(kAudioObjectUnknown) else { return nil }
+        return device
+    }
+
+    private static func string(_ selector: AudioObjectPropertySelector, of device: AudioDeviceID) -> String? {
+        var address = AudioObjectPropertyAddress(
+            mSelector: selector,
             mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
         // CoreAudio hands back a +1 string, so it goes through Unmanaged — taking the address of a
         // `CFString` var instead is what the compiler warns about, and it warns for a good reason.
-        var name: Unmanaged<CFString>?
-        size = UInt32(MemoryLayout<CFString?>.size)
-        let status = withUnsafeMutablePointer(to: &name) {
-            AudioObjectGetPropertyData(device, &nameAddress, 0, nil, &size, $0)
+        var value: Unmanaged<CFString>?
+        var size = UInt32(MemoryLayout<CFString?>.size)
+        let status = withUnsafeMutablePointer(to: &value) {
+            AudioObjectGetPropertyData(device, &address, 0, nil, &size, $0)
         }
-        guard status == noErr, let name else { return "?" }
-        return name.takeRetainedValue() as String
+        guard status == noErr, let value else { return nil }
+        return value.takeRetainedValue() as String
     }
 
-    func stop() {
-        capturing = false
-        if engine.isRunning { engine.stop() }
+    private static func nominalRate(of device: AudioDeviceID) -> Double {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyNominalSampleRate,
+            mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var rate = Float64(0)
+        var size = UInt32(MemoryLayout<Float64>.size)
+        AudioObjectGetPropertyData(device, &address, 0, nil, &size, &rate)
+        return rate
     }
 
-    // MARK: - Graph
+    // MARK: - Queue
 
-    private func buildGraph() {
-        guard !tapInstalled else { return }
-        let input = engine.inputNode
-        // The format a tap actually delivers is the *output* format of the bus, and after the
-        // default input device changes — headphones, a dock, waking from sleep — that can disagree
-        // with `inputFormat(forBus:)`. Installing the tap with the wrong one of the two is what
-        // produces kAudioUnitErr_FormatNotSupported (-10868) out of `engine.start()`, long after
-        // the lookup that caused it, and rebuilding the graph does not help because the rebuild
-        // reads the same wrong number again. Measured here: an overnight sleep left the app dead
-        // with 麦克风启动失败 on every press, through fifteen successful tap rebuilds.
-        let format = input.outputFormat(forBus: 0)
-        // No input device yet (or still waking up) — try again on the next start().
-        guard format.sampleRate > 0, format.channelCount > 0 else {
-            L("no usable audio input format yet")
-            return
-        }
-        converter = AVAudioConverter(from: format, to: target)
-        converter?.sampleRateConverterQuality = AVAudioQuality.high.rawValue
-        // nil rather than `format`: it means "whatever this bus actually produces", which cannot be
-        // a stale reading. The converter above is still built from the value we just read, and
-        // `handle` verifies each buffer against it rather than assuming they agree.
-        input.installTap(onBus: 0, bufferSize: 2048, format: nil) { [weak self] buffer, _ in
-            self?.handle(buffer)
-        }
-        tapInstalled = true
-        L("audio input: \(Self.inputDeviceName) · \(format.sampleRate)Hz x\(format.channelCount) -> 16000Hz mono s16le")
-    }
-
-    /// A brand new engine, with the tap and the observer moved across.
+    /// A brand new queue, bound to whatever the default input is right now.
     ///
-    /// Costs about 150ms, which is why it is not the first thing tried — but it is the only lever
-    /// left inside the process, and the alternative is telling someone to quit and reopen an app
-    /// that lives in the menu bar precisely so it never has to be thought about.
     /// Not private: `--mic-test` calls it directly. The escalation it belongs to only runs after a
     /// machine has slept, which is not a state a test can arrange — so the recovery itself is
     /// exercised on demand instead, and the one thing left untested is the trigger.
-    func replaceEngine() {
-        engine.stop()
-        if tapInstalled { engine.inputNode.removeTap(onBus: 0) }
-        tapInstalled = false
-        converter = nil
-        engine = AVAudioEngine()
-        watchConfiguration()
-        buildGraph()
-        engine.prepare()
-    }
+    func replaceQueue() {
+        if let queue { AudioQueueDispose(queue, true) }
+        queue = nil
+        buffers = []
+        running = false
+        queueDevice = nil
 
-    /// Default input device or its format changed: rebuild the tap in place.
-    /// The engine instance is kept so the configuration-change observer stays valid.
-    private func reconfigure() {
-        L("audio configuration changed, rebuilding tap")
-        let wasCapturing = capturing
-        rebuildGraph()
-        if wasCapturing { try? engine.start() }
-    }
-
-    /// Tear the tap down and build it again against whatever the hardware is now.
-    private func rebuildGraph() {
-        engine.stop()
-        if tapInstalled { engine.inputNode.removeTap(onBus: 0) }
-        tapInstalled = false
-        converter = nil
-        buildGraph()
-        engine.prepare()
-    }
-
-    // MARK: - Conversion
-
-    private func handle(_ buffer: AVAudioPCMBuffer) {
-        guard capturing, let converter else { return }
-        // The buffer is the only authority on what the hardware is producing. Feeding one to a
-        // converter built for a different format does not fail loudly — it produces garbage, or
-        // silence, which reads as "it heard nothing" rather than as a format problem.
-        guard converter.inputFormat == buffer.format else {
-            L("input format changed under the tap — rebuilding")
-            DispatchQueue.main.async { [weak self] in self?.reconfigure() }
+        // No input device yet (or still waking up) — try again on the next start().
+        guard let device = Self.defaultInputDevice, let uid = Self.string(kAudioDevicePropertyDeviceUID, of: device) else {
+            L("no usable audio input device yet")
             return
         }
 
-        let ratio = target.sampleRate / buffer.format.sampleRate
-        let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 128
-        guard capacity > 0, let out = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity) else { return }
-
-        var supplied = false
-        var error: NSError?
-        converter.convert(to: out, error: &error) { _, status in
-            if supplied {
-                status.pointee = .noDataNow
-                return nil
-            }
-            supplied = true
-            status.pointee = .haveData
-            return buffer
-        }
-        if let error {
-            L("resample failed: \(error.localizedDescription)")
+        var made: AudioQueueRef?
+        let status = AudioQueueNewInput(&target, { context, queue, buffer, _, _, _ in
+            guard let context else { return }
+            Unmanaged<AudioCapture>.fromOpaque(context).takeUnretainedValue().handle(buffer, from: queue)
+        }, Unmanaged.passUnretained(self).toOpaque(), nil, nil, 0, &made)
+        guard status == noErr, let made else {
+            L("audio queue could not be created (\(status))")
             return
         }
-        guard let int16 = out.int16ChannelData, out.frameLength > 0 else { return }
-        // Level is computed from the *converted* buffer, not the input one. Reading
-        // `floatChannelData` only worked for devices that hand us float; an interleaved-int16 input
-        // returns nil there, and the waveform sat at zero forever while transcription worked
-        // perfectly — a dead meter that looks like a dead app. Post-conversion there is exactly one
-        // format to handle.
-        let lvl = Self.level(int16[0], frames: Int(out.frameLength))
-        if lvl > sessionPeak { sessionPeak = lvl }
-        onLevel?(lvl)
-        onPCM?(Data(bytes: int16[0], count: Int(out.frameLength) * 2))
+
+        // Bound by UID, so a default that moves mid-sentence does not take the recording with it.
+        // Same +1/pointer care as reading a string, the other way round.
+        var cfUID = uid as CFString
+        let bound = withUnsafePointer(to: &cfUID) {
+            AudioQueueSetProperty(made, kAudioQueueProperty_CurrentDevice, $0,
+                                  UInt32(MemoryLayout<CFString>.size))
+        }
+        if bound != noErr { L("could not bind the audio queue to \(uid) (\(bound)) — using the default") }
+
+        for _ in 0..<bufferCount {
+            var buffer: AudioQueueBufferRef?
+            guard AudioQueueAllocateBuffer(made, bufferFrames * target.mBytesPerFrame, &buffer) == noErr,
+                  let buffer else { continue }
+            buffers.append(buffer)
+        }
+        queue = made
+        queueDevice = uid
+        L("audio input: \(Self.inputDeviceName) · \(Self.nominalRate(of: device))Hz -> 16000Hz mono s16le")
+    }
+
+    // MARK: - Delivery
+
+    private func handle(_ buffer: AudioQueueBufferRef, from queue: AudioQueueRef) {
+        guard capturing else { return }
+        let frames = Int(buffer.pointee.mAudioDataByteSize) / 2
+        if frames > 0 {
+            let samples = UnsafePointer(buffer.pointee.mAudioData.assumingMemoryBound(to: Int16.self))
+            let lvl = Self.level(samples, frames: frames)
+            if lvl > sessionPeak { sessionPeak = lvl }
+            onLevel?(lvl)
+            onPCM?(Data(bytes: samples, count: frames * 2))
+        }
+        AudioQueueEnqueueBuffer(queue, buffer, 0, nil)
     }
 
     /// 0...1 perceptual level from signed 16-bit samples.
