@@ -41,6 +41,12 @@ check("cjk replaces as a substring",
       Vocabulary.applyCorrections("我在用克劳德写代码", using: rules),
       "我在用Claude写代码")
 
+// Soniox does not always put a space between a Latin word and the Chinese around it, and \b
+// sees no boundary between "Barrel" and "系".
+check("latin rules apply when glued to chinese",
+      Vocabulary.applyCorrections("我们在Barrel系统里", using: [Correction(from: "barrel", to: "Bero")]),
+      "我们在Bero系统里")
+
 check("replaces every occurrence",
       Vocabulary.applyCorrections("hero and hero again", using: rules),
       "Hearo and Hearo again")
