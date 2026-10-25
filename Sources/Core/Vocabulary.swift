@@ -60,7 +60,10 @@ enum Vocabulary {
             // correction people actually want, and matching is case-insensitive anyway.
             guard !from.isEmpty, from != to else { continue }
             let escaped = NSRegularExpression.escapedPattern(for: from)
-            let pattern = containsCJK(from) ? escaped : "\\b\(escaped)\\b"
+            // Bounded by "not a Latin letter or digit" rather than \b. ICU counts 汉字 as word
+            // characters, so \b found no edge in "在Barrel系统里" and the rule silently skipped it —
+            // in the history on 2026-10-25, about one hit in five was a term glued to Chinese.
+            let pattern = containsCJK(from) ? escaped : "(?<![A-Za-z0-9_])\(escaped)(?![A-Za-z0-9_])"
             guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { continue }
             result = regex.stringByReplacingMatches(
                 in: result,
