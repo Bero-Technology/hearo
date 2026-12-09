@@ -5,6 +5,8 @@
 #   ./build.sh                 -> build/Hearo.app (this Mac's architecture)
 #   ./build.sh --universal     -> arm64 + x86_64 in one bundle
 #   ./build.sh --zip           -> also build/Hearo-<version>-macos.zip
+#   ./build.sh --pkg           -> also build/Hearo-<version>.pkg (double-click installer)
+#   HEARO_VERSION=1.2.3 ./build.sh ...   stamps that version (CI passes the release tag)
 #   ./build.sh --install       -> also copy to /Applications and relaunch
 #   ./build.sh --install --reset-tcc
 #                              -> also clear the stale Accessibility grant (ad-hoc builds)
@@ -13,18 +15,21 @@ cd "$(dirname "$0")"
 
 APP_NAME="Hearo"
 BUNDLE_ID="com.henryzhang.hearo"
-VERSION="0.1.0"
+VERSION="${HEARO_VERSION:-0.1.0}"
+VERSION="${VERSION#v}"
 MIN_MACOS="14.0"
 
 INSTALL=0
 UNIVERSAL=0
 MAKE_ZIP=0
+MAKE_PKG=0
 RESET_TCC=0
 for arg in "$@"; do
   case "$arg" in
     --install)   INSTALL=1 ;;
     --universal) UNIVERSAL=1 ;;
     --zip)       MAKE_ZIP=1 ;;
+    --pkg)       MAKE_PKG=1 ;;
     --reset-tcc) RESET_TCC=1 ;;
     *) echo "unknown option: $arg" >&2; exit 2 ;;
   esac
@@ -162,6 +167,21 @@ if [[ $MAKE_ZIP == 1 ]]; then
   # ditto rather than zip: preserves the bundle's symlinks and signature.
   ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
   echo "packaged $ZIP"
+fi
+
+if [[ $MAKE_PKG == 1 ]]; then
+  PKG="build/$APP_NAME-$VERSION.pkg"
+  PKGROOT=$(mktemp -d)
+  ditto "$APP" "$PKGROOT/$APP_NAME.app"
+  # Not relocatable: otherwise Installer "updates" whichever copy of the bundle ID it finds first,
+  # which may be a dev build in someone's build/ folder.
+  pkgbuild --analyze --root "$PKGROOT" "$PKGROOT.plist" >/dev/null
+  plutil -replace 0.BundleIsRelocatable -bool NO "$PKGROOT.plist"
+  pkgbuild --root "$PKGROOT" --component-plist "$PKGROOT.plist" \
+    --scripts Resources/pkg-scripts --identifier "$BUNDLE_ID.pkg" --version "$VERSION" \
+    --install-location /Applications "$PKG" >/dev/null
+  rm -rf "$PKGROOT" "$PKGROOT.plist"
+  echo "packaged $PKG"
 fi
 
 if [[ $INSTALL == 1 ]]; then

@@ -37,7 +37,7 @@ struct VocabularyView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("词汇表")
                     .font(.system(size: 15, weight: .semibold, design: .rounded))
-                Text("\(store.terms.count) 个词 · 听写前作为 context 发给 Soniox，让它在解码时就往这些词上靠")
+                Text("\(store.terms.count) 个词 · 你常说的人名、产品名和行话")
                     .font(Design.metaFont)
                     .foregroundStyle(.secondary)
             }
@@ -211,33 +211,17 @@ struct VocabularyView: View {
             }
             .controlSize(.small)
 
-            Toggle("读取当前窗口，把屏幕上出现的名字也告诉 Soniox", isOn: Binding(
-                get: { config.config.useScreenContext },
-                set: { config.config.useScreenContext = $0 }
-            ))
-            .font(.system(size: 12))
-            Text(screenContextNote)
-                .font(Design.metaFont)
-                .foregroundStyle(.tertiary)
-                .fixedSize(horizontal: false, vertical: true)
-
             Toggle("从我手动改过的词里学习", isOn: Binding(
                 get: { config.config.learnFromEdits },
                 set: { config.config.learnFromEdits = $0 }
             ))
             .font(.system(size: 12))
-            Text("插入之后盯着那个输入框几秒。你改了哪个词，正确写法就自动进词汇表 —— 于是 Soniox 下次不再听错。")
+            Text("插入之后盯着那个输入框几秒。你改了哪个词，正确写法就自动进词汇表，并提议一条常错修正。")
                 .font(Design.metaFont)
                 .foregroundStyle(.tertiary)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(20)
-    }
-
-    private var screenContextNote: String {
-        ScreenContext.isAvailable
-            ? "走辅助功能接口读文字，不截屏、不上传图片。只有抽出来的词会随这次听写发给 Soniox。"
-            : "需要辅助功能权限才能读取窗口内容。"
     }
 
     // MARK: - Actions

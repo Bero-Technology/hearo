@@ -216,12 +216,6 @@ enum PillDetail: String, Codable, CaseIterable {
 }
 
 struct AppConfig: Codable, Equatable {
-    /// Optional: point at your own endpoint that mints short-lived Soniox keys (the shape
-    /// audio_note's /api/soniox-token already returns: `{"apiKey": "..."}`). When set, no
-    /// long-lived key is stored on this machine at all.
-    var tokenEndpoint = ""
-    var model = "stt-rt-v5"
-    var languageHints = ["zh", "en"]
     /// Hold one of these to talk; letting go ends it. Nothing else — a short press is a short
     /// dictation, not a switch into another mode.
     var holdHotkeys = [HotkeySpec.fallback]
@@ -230,8 +224,9 @@ struct AppConfig: Codable, Equatable {
     /// Paste the transcript into whatever app had focus. Falls back to clipboard-only
     /// when Accessibility permission is missing.
     var autoInsert = true
-    var endpointDetection = true
     var launchAtLogin = false
+    /// Download and install new releases by itself. See Updater.
+    var autoUpdate = true
     /// Keep a local record of what you dictated.
     ///
     /// On by default — it is the only place a transcript that failed to insert survives, and the
@@ -265,16 +260,17 @@ struct AppConfig: Codable, Equatable {
     /// on the page you were about to record. See MediaPauser.
     var pauseMediaWhileDictating = false
 
+    /// Turn the output device down to 0 while you talk, and put it back when you stop.
+    ///
+    /// On by default, which the setting above is not, and the difference is the whole point: this
+    /// one never has to answer "is something playing" or "who owns Now Playing". It writes a number
+    /// and writes it back. Nothing to misfire, nothing to authorise. See VolumeDucker.
+    var silenceOutputWhileDictating = true
+
     /// Legacy plain list, migrated into VocabularyStore on first launch and then left empty.
     var vocabulary: [String] = []
-    /// Read the focused window through the Accessibility API and hint Soniox with the names
-    /// visible there. Off by default: those words leave the machine.
-    var useScreenContext = false
     /// Watch the field after pasting and learn from words you fix by hand.
     var learnFromEdits = true
-    /// Free-form background, sent as `context.text`. Weaker than terms, good for "what am I
-    /// usually talking about".
-    var contextNotes = ""
     /// Exact rewrites applied to the finished transcript.
     var corrections: [Correction] = []
 
@@ -297,19 +293,6 @@ struct AppConfig: Codable, Equatable {
     var showPet = false
     /// Which character sits on the pill while you talk. Empty means the built-in one.
     var sidekick = ""
-
-    var polish = false
-    /// The cheapest and fastest, on purpose. Polishing has a 3.5s budget before the transcript is
-    /// inserted unpolished, and it is a mechanical rewrite — dropping 呃, keeping the half of a
-    /// self-correction you settled on — not a task that gets better with a bigger model. The
-    /// default used to be Opus 5, which is the combination where the feature looks broken rather
-    /// than slow: it runs out of budget, the raw transcript goes in, and nothing says why.
-    /// The dated id rather than `claude-haiku-4-5`, because that is the identifier Anthropic
-    /// documents and a model id that does not resolve fails the same silent way.
-    var polishModel = "claude-haiku-4-5-20251001"
-    /// Below this, a transcript is too short to contain a false start and too easy to "helpfully"
-    /// expand into a sentence.
-    var polishMinChars = 12
 
     private enum LegacyKeys: String, CodingKey { case hotkey, fnHoldToTalk }
 
@@ -334,9 +317,6 @@ struct AppConfig: Codable, Equatable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = AppConfig()
-        tokenEndpoint = try c.decodeIfPresent(String.self, forKey: .tokenEndpoint) ?? d.tokenEndpoint
-        model = try c.decodeIfPresent(String.self, forKey: .model) ?? d.model
-        languageHints = try c.decodeIfPresent([String].self, forKey: .languageHints) ?? d.languageHints
         if let hold = try c.decodeIfPresent([HotkeySpec].self, forKey: .holdHotkeys) {
             holdHotkeys = hold
             toggleHotkeys = try c.decodeIfPresent([HotkeySpec].self, forKey: .toggleHotkeys) ?? []
@@ -344,17 +324,16 @@ struct AppConfig: Codable, Equatable {
             (holdHotkeys, toggleHotkeys) = try Self.migrateHotkeys(from: decoder)
         }
         autoInsert = try c.decodeIfPresent(Bool.self, forKey: .autoInsert) ?? d.autoInsert
-        endpointDetection = try c.decodeIfPresent(Bool.self, forKey: .endpointDetection) ?? d.endpointDetection
         launchAtLogin = try c.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? d.launchAtLogin
+        autoUpdate = try c.decodeIfPresent(Bool.self, forKey: .autoUpdate) ?? d.autoUpdate
         showDockIcon = try c.decodeIfPresent(Bool.self, forKey: .showDockIcon) ?? d.showDockIcon
         allowSignalControl = try c.decodeIfPresent(Bool.self, forKey: .allowSignalControl) ?? d.allowSignalControl
         keepHistory = try c.decodeIfPresent(Bool.self, forKey: .keepHistory) ?? d.keepHistory
         historyLimit = try c.decodeIfPresent(Int.self, forKey: .historyLimit) ?? d.historyLimit
         pauseMediaWhileDictating = try c.decodeIfPresent(Bool.self, forKey: .pauseMediaWhileDictating) ?? d.pauseMediaWhileDictating
+        silenceOutputWhileDictating = try c.decodeIfPresent(Bool.self, forKey: .silenceOutputWhileDictating) ?? d.silenceOutputWhileDictating
         vocabulary = try c.decodeIfPresent([String].self, forKey: .vocabulary) ?? d.vocabulary
-        contextNotes = try c.decodeIfPresent(String.self, forKey: .contextNotes) ?? d.contextNotes
         corrections = try c.decodeIfPresent([Correction].self, forKey: .corrections) ?? d.corrections
-        useScreenContext = try c.decodeIfPresent(Bool.self, forKey: .useScreenContext) ?? d.useScreenContext
         learnFromEdits = try c.decodeIfPresent(Bool.self, forKey: .learnFromEdits) ?? d.learnFromEdits
         pillDetail = try c.decodeIfPresent(PillDetail.self, forKey: .pillDetail) ?? d.pillDetail
         pillStyle = try c.decodeIfPresent(PillStyle.self, forKey: .pillStyle) ?? d.pillStyle
@@ -362,13 +341,6 @@ struct AppConfig: Codable, Equatable {
         waveformTint = try c.decodeIfPresent(WaveformTint.self, forKey: .waveformTint) ?? d.waveformTint
         waveformColors = try c.decodeIfPresent([String].self, forKey: .waveformColors) ?? d.waveformColors
         sidekick = try c.decodeIfPresent(String.self, forKey: .sidekick) ?? d.sidekick
-        polish = try c.decodeIfPresent(Bool.self, forKey: .polish) ?? d.polish
-        polishModel = try c.decodeIfPresent(String.self, forKey: .polishModel) ?? d.polishModel
-        // An earlier build wrote the undated alias. Left alone it is not just a different string:
-        // it matches no entry in the picker, so the segmented control comes up with nothing
-        // selected and the setting looks lost.
-        if polishModel == "claude-haiku-4-5" { polishModel = d.polishModel }
-        polishMinChars = try c.decodeIfPresent(Int.self, forKey: .polishMinChars) ?? d.polishMinChars
     }
 }
 
@@ -376,42 +348,11 @@ struct AppConfig: Codable, Equatable {
 final class ConfigStore: ObservableObject {
     static let shared = ConfigStore()
 
-    /// Everything except the secret.
     @Published var config: AppConfig {
         didSet { if config != oldValue { scheduleSave() } }
     }
 
-    /// Backed by the keychain; the published copy exists so SwiftUI can bind to it.
-    @Published var apiKey: String {
-        didSet {
-            guard !suppressPersist, apiKey != oldValue else { return }
-            persist(apiKey)
-        }
-    }
-
-    /// Backed by the same store as `apiKey`, under its own account. Only needed when the cleanup
-    /// pass is on, so it is loaded lazily rather than at launch.
-    @Published var anthropicKey: String = "" {
-        didSet {
-            guard !suppressPersist, anthropicKey != oldValue else { return }
-            let key = anthropicKey
-            DispatchQueue.global(qos: .utility).async { SecretStore.write(key, account: .anthropic) }
-        }
-    }
-
-    private var anthropicLoaded = false
-    private var anthropicWaiters: [CheckedContinuation<String, Never>] = []
-
-    /// False until the keychain has been consulted. Nothing may conclude "no key configured"
-    /// before this flips.
-    @Published private(set) var credentialReady = false
-
-    /// Ready to transcribe if there is either a key or an endpoint that mints one.
-    var isConfigured: Bool { !apiKey.isEmpty || !config.tokenEndpoint.isEmpty }
-
-    private var suppressPersist = false
     private var saveWork: DispatchWorkItem?
-    private var keyWaiters: [CheckedContinuation<String, Never>] = []
 
     private let url = AppInfo.supportDir.appendingPathComponent("config.json")
 
@@ -422,134 +363,6 @@ final class ConfigStore: ObservableObject {
         } else {
             config = AppConfig()
         }
-        // Still not on the launch path, even with the file backend: SecretStore may fall back
-        // to a keychain read for a legacy key, and that can block on an approval dialog.
-        L("secret backend: \(SecretStore.backendDescription)")
-        apiKey = ProcessInfo.processInfo.environment["SONIOX_API_KEY"] ?? ""
-        if apiKey.isEmpty {
-            loadKeyInBackground()
-        } else {
-            markCredentialReady()
-        }
-    }
-
-    private func loadKeyInBackground(attempt: Int = 0) {
-        DispatchQueue.global(qos: .userInitiated).async {
-            var adopted = false
-            var key = ""
-            switch SecretStore.readDetailed() {
-            case .value(let stored):
-                key = stored
-            case .unavailable(let status) where status == errSecUserCanceled:
-                // Re-presenting a dialog somebody just dismissed is harassment, not resilience.
-                L("keychain prompt was dismissed — not asking again this launch")
-            case .unavailable:
-                // Declaring the credential "ready and empty" here is what makes the next press say
-                // 先配置 Soniox API Key about a key that is stored — and, having said it, the app
-                // stays wrong until something else happens to re-read. Try again instead; only give
-                // up out loud.
-                guard attempt < 3 else {
-                    L("keychain never answered after \(attempt) tries — treating the key as unset")
-                    break
-                }
-                let backoff = pow(2.0, Double(attempt)) * 0.5
-                DispatchQueue.main.asyncAfter(deadline: .now() + backoff) {
-                    MainActor.assumeIsolated { self.loadKeyInBackground(attempt: attempt + 1) }
-                }
-                return
-            case .missing:
-                if let inherited = Self.adoptExistingKey() {
-                    key = inherited
-                    adopted = true
-                }
-            }
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    // Assigning the value we just read back must not write it straight out again.
-                    self.suppressPersist = true
-                    self.apiKey = key
-                    self.suppressPersist = false
-                    // A key inherited from a previous release does need storing under this one —
-                    // and it must *replace* the old item rather than update it, or the old build's
-                    // access control comes along with it and prompts forever.
-                    if adopted {
-                        self.persist(key, reclaiming: true)
-                        // Carried out of the keychain: retire the item so nothing ever prompts for
-                        // it again.
-                        DispatchQueue.global(qos: .utility).async { SecretStore.releaseKeychainItem() }
-                    }
-                    // Nothing was adopted, so the keychain already answered. The plaintext copy
-                    // left over from the file-backed era is now redundant, and a redundant copy of
-                    // an API key sitting in Application Support is just exposure.
-                    if !adopted, !key.isEmpty { SecretStore.discardLegacyFile() }
-                    self.markCredentialReady()
-                }
-            }
-        }
-    }
-
-    private func persist(_ key: String, reclaiming: Bool = false) {
-        DispatchQueue.global(qos: .utility).async {
-            let stored = reclaiming ? SecretStore.reclaim(key) : SecretStore.write(key)
-            // Only once the secret is provably somewhere else does the plaintext copy go.
-            if stored, reclaiming { SecretStore.discardLegacyFile() }
-        }
-    }
-
-    private func markCredentialReady() {
-        credentialReady = true
-        let key = apiKey
-        let waiters = keyWaiters
-        keyWaiters.removeAll()
-        waiters.forEach { $0.resume(returning: key) }
-    }
-
-    /// The stored key, waiting for the keychain load if it is still in flight. A dictation
-    /// started in that window still records — the mic is already open and audio is buffered —
-    /// so waiting here costs latency, never words.
-    func apiKeyWhenReady() async -> String {
-        if credentialReady { return apiKey }
-        return await withCheckedContinuation { keyWaiters.append($0) }
-    }
-
-    /// Pull the stored key into the published property so the settings field shows it. Fire and
-    /// forget — the read is off the main thread.
-    func loadAnthropicKey() {
-        Task { _ = await anthropicKeyWhenReady() }
-    }
-
-    /// The Anthropic key, reading it from the store on first use. Same reasoning as
-    /// `apiKeyWhenReady()`: the read can block on a keychain prompt, so it never happens on the
-    /// launch path — and by the time the cleanup pass needs it, the dictation is already recorded.
-    func anthropicKeyWhenReady() async -> String {
-        if anthropicLoaded { return anthropicKey }
-        if !anthropicKey.isEmpty { return anthropicKey }
-        if let inherited = ProcessInfo.processInfo.environment["ANTHROPIC_API_KEY"], !inherited.isEmpty {
-            suppressPersist = true
-            anthropicKey = inherited
-            suppressPersist = false
-            anthropicLoaded = true
-            return inherited
-        }
-        let waiter: String = await withCheckedContinuation { continuation in
-            anthropicWaiters.append(continuation)
-            guard anthropicWaiters.count == 1 else { return }
-            DispatchQueue.global(qos: .userInitiated).async {
-                let stored = SecretStore.read(.anthropic) ?? ""
-                DispatchQueue.main.async {
-                    MainActor.assumeIsolated {
-                        self.suppressPersist = true
-                        self.anthropicKey = stored
-                        self.suppressPersist = false
-                        self.anthropicLoaded = true
-                        let waiters = self.anthropicWaiters
-                        self.anthropicWaiters.removeAll()
-                        waiters.forEach { $0.resume(returning: stored) }
-                    }
-                }
-            }
-        }
-        return waiter
     }
 
     /// Coalesce writes. Every keystroke in the background-notes field is a `didSet`, and a full
@@ -579,27 +392,5 @@ final class ConfigStore: ObservableObject {
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         guard let data = try? enc.encode(config) else { return }
         writePrivately(data, to: url)
-    }
-
-    /// Pick up a key left behind by a previous release, once, and move it into this app's
-    /// keychain item. Called off the main thread because either step can prompt.
-    ///   1. the keychain item of a previous release, if the app has been renamed
-    ///   2. a `sonioxApiKey` left in an older build's plaintext config.json (scrubbed after)
-    nonisolated private static func adoptExistingKey() -> String? {
-        if let inherited = SecretStore.adoptLegacy() { return inherited }
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        for name in AppInfo.previousNames + [AppInfo.name] {
-            let legacy = support.appendingPathComponent(name).appendingPathComponent("config.json")
-            guard let data = try? Data(contentsOf: legacy),
-                  var object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-                  let key = object["sonioxApiKey"] as? String, !key.isEmpty else { continue }
-            object.removeValue(forKey: "sonioxApiKey")
-            if let scrubbed = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted]) {
-                try? scrubbed.write(to: legacy, options: .atomic)
-            }
-            L("moved the API key out of \(name)/config.json and into the keychain")
-            return key
-        }
-        return nil
     }
 }

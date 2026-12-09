@@ -71,15 +71,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // now happens only where it is the answer to something the user just did: the first
         // insert that could not land, or the 去授权 button in settings.
 
-        // Wait for the keychain to actually answer before deciding this is a first run,
-        // otherwise onboarding flashes up in front of people who are already set up.
-        ConfigStore.shared.$credentialReady
-            .filter { $0 }
-            .first()
-            .sink { _ in
-                if !ConfigStore.shared.isConfigured { self.openWelcome() }
-            }
-            .store(in: &subscriptions)
+        Updater.shared.isBusy = { [weak self] in
+            guard let self else { return false }
+            return self.engine.phase != .idle && self.engine.phase != .done && self.engine.phase != .failed
+        }
+        Updater.shared.start()
+
+        // First run, or the Codex login has gone: show what is missing instead of failing on the
+        // first press.
+        if ChatGPTClient.loginProblem() != nil { openWelcome() }
         L("\(AppInfo.name) \(AppInfo.version) ready · hotkeys \(ConfigStore.shared.config.allHotkeys.map(\.display))")
     }
 
@@ -91,6 +91,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Quitting mid-dictation must not leave your music paused with nothing left running to
         // start it again.
         MediaPauser.shared.resumeIfPaused()
+        VolumeDucker.shared.restore()
     }
 
     /// `open -a Hearo`, or a click on the Dock icon, opens settings.
@@ -360,7 +361,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func updateStatusIcon(for phase: DictationEngine.Phase) {
         guard let button = statusItem?.button else { return }
         switch phase {
-        case .connecting, .listening, .finalizing, .polishing:
+        case .connecting, .listening, .finalizing:
             button.contentTintColor = NSColor(Design.hot)
         default:
             button.contentTintColor = nil
@@ -409,6 +410,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(to: menu, title: "词汇表…", action: #selector(openVocabulary), key: "v", modifiers: [.command, .shift])
         add(to: menu, title: "设置…", action: #selector(openSettings), key: ",", modifiers: [.command])
         menu.addItem(.separator())
+        add(to: menu, title: updateMenuTitle, action: #selector(checkForUpdates))
         add(to: menu, title: "关于 \(AppInfo.name)", action: #selector(showAbout))
         add(to: menu, title: "退出", action: #selector(quit), key: "q", modifiers: [.command])
     }
@@ -419,6 +421,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !on { PetController.shared.stop() }
         L("desktop pet setting: \(on ? "on" : "off")")
         buildStatusItem()
+    }
+
+    private var updateMenuTitle: String {
+        switch Updater.shared.state {
+        case .idle: return "检查更新…"
+        case .checking: return "正在检查更新…"
+        case .downloading(let v): return "正在下载 \(v)…"
+        case .ready(let v): return "重启并更新到 \(v)"
+        case .upToDate: return "已是最新（\(AppInfo.version)）· 再查一次"
+        case .failed(let why): return "更新失败：\(why) · 重试"
+        }
+    }
+
+    @objc private func checkForUpdates() {
+        Updater.shared.check(manual: true)
     }
 
     @objc private func openCharacterPicker() {
@@ -462,8 +479,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc func openSettings() {
-        // Someone with no credential yet needs onboarding, not a preferences grid.
-        guard ConfigStore.shared.isConfigured else {
+        // Someone with no ChatGPT login yet needs onboarding, not a preferences grid.
+        guard ChatGPTClient.loginProblem() == nil else {
             openWelcome()
             return
         }
@@ -491,7 +508,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             .applicationName: AppInfo.name,
             .applicationVersion: AppInfo.version,
             .credits: NSAttributedString(
-                string: "Soniox 实时转写 · 本地历史 · 无第三方依赖",
+                string: "ChatGPT 听写（借 Codex app 的登录）· 本地历史 · 无第三方依赖",
                 attributes: [.font: NSFont.systemFont(ofSize: 11)]
             ),
         ])

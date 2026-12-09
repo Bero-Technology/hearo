@@ -6,7 +6,9 @@ import os
 enum AppInfo {
     static let name = "Hearo"
     static let bundleID = "com.henryzhang.hearo"
-    static let version = "0.1.0"
+    /// From the bundle, which build.sh stamps (CI stamps it from the release tag). A bare binary —
+    /// the self-test — has no bundle version and reports 0.0.0, which never looks newer than anything.
+    static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
 
     /// Names and identifiers this app has shipped under, newest first. A rename should never
     /// cost the user their key, their settings or their history, so both the keychain lookup

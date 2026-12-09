@@ -1,0 +1,11 @@
+#!/bin/bash
+# Installer writes the app as root. Hand it to the person logged in, so Hearo can update itself
+# later without asking for a password, then start it for them.
+APP="$2/Hearo.app"
+USER_NAME=$(stat -f%Su /dev/console)
+if [[ -n "$USER_NAME" && "$USER_NAME" != "root" ]]; then
+  chown -R "$USER_NAME":staff "$APP"
+  xattr -dr com.apple.quarantine "$APP" 2>/dev/null || true
+  sudo -u "$USER_NAME" open "$APP" || true
+fi
+exit 0

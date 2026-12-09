@@ -3,9 +3,8 @@ import SwiftUI
 
 /// The state machine behind one dictation session.
 ///
-/// Order of operations on hotkey-down is deliberate: the mic starts *first* and the socket
-/// connects in parallel, with early audio buffered in SonioxClient. Perceived latency is
-/// therefore mic-start (~10ms), not connect (~250ms).
+/// The mic starts on hotkey-down and records into ChatGPTClient; on release the whole recording
+/// goes up in one request and the transcript comes back (~0.6s for a sentence).
 @MainActor
 final class DictationEngine: ObservableObject {
     enum Phase: Equatable {
@@ -13,9 +12,6 @@ final class DictationEngine: ObservableObject {
         case connecting
         case listening
         case finalizing
-        /// Waiting on the cleanup pass. Its own phase because it is the one step that adds
-        /// visible latency after you have stopped talking.
-        case polishing
         case done
         case failed
     }
@@ -39,7 +35,7 @@ final class DictationEngine: ObservableObject {
     var transcript: String { finalText + partialText }
 
     private let capture = AudioCapture()
-    private var client: SonioxClient?
+    private var client: ChatGPTClient?
     /// Distinguishes "you said nothing" from "we never got a socket open".
     private var everConnected = false
     private var startedAt: Date?
@@ -68,21 +64,20 @@ final class DictationEngine: ObservableObject {
 
     func begin(mode: Mode) {
         // Refusing silently is why "I pressed the hotkey and nothing happened" has been
-        // impossible to diagnose: a session still finalizing or polishing swallows the next press
+        // impossible to diagnose: a session still finalizing swallows the next press
         // with no pill, no sound and no log line. Whether the key even arrived was unknowable.
         guard phase == .idle || phase == .done || phase == .failed else {
             L("hotkey ignored — still \(phase)")
-            nudge(phase == .polishing ? "正在整理…" : "正在收尾…")
+            nudge("正在收尾…")
             return
         }
         L("hotkey \(mode == .hold ? "held" : "tapped")")
         cancelPendingWork()
 
-        let store = ConfigStore.shared
-        let config = store.config
-        // Only conclude "not configured" once the keychain has actually been consulted.
-        guard !store.credentialReady || store.isConfigured else {
-            fail("先配置 Soniox API Key")
+        let config = ConfigStore.shared.config
+        // Checked up front so a missing login is said before you talk, not after.
+        if let problem = ChatGPTClient.loginProblem() {
+            fail(problem)
             NotificationCenter.default.post(name: .hearoOpenSettings, object: nil)
             return
         }
@@ -119,13 +114,14 @@ final class DictationEngine: ObservableObject {
             DispatchQueue.global(qos: .userInitiated).async { TextInjector.prepareTarget() }
         }
 
-        let client = SonioxClient()
+        let client = ChatGPTClient()
         client.onUpdate = { [weak self] update in self?.handle(update) }
         self.client = client
 
         // Before the mic opens, not after: on a headset the input and the output are the same
         // CoreAudio device, and our own recording would look exactly like playback.
         MediaPauser.shared.pauseIfPlaying()
+        VolumeDucker.shared.silence()
 
         do {
             try capture.start()
@@ -136,53 +132,7 @@ final class DictationEngine: ObservableObject {
             return
         }
 
-        var request = SonioxClient.Request(
-            apiKey: store.apiKey,
-            model: config.model,
-            languages: config.languageHints,
-            endpointDetection: config.endpointDetection,
-            terms: Vocabulary.terms(
-                corrections: config.corrections,
-                vocabulary: VocabularyStore.shared.activeTerms
-            ),
-            contextText: config.contextNotes
-        )
-        VocabularyStore.shared.recordUse(of: request.terms)
-
-        // Read the window you are dictating into, in parallel with the TLS handshake. The
-        // harvest takes ~10ms and the socket takes ~250ms, so these terms land in the config
-        // frame; if they are ever late, they are dropped rather than delaying anything.
-        if config.useScreenContext, ScreenContext.isAvailable {
-            DispatchQueue.global(qos: .userInitiated).async {
-                let onScreen = ScreenContext.terms(limit: 40)
-                guard !onScreen.isEmpty else { return }
-                L("screen context: \(onScreen.count) terms")
-                client.supplementTerms(onScreen)
-            }
-        }
-
-        // Fast path: key already in memory and no endpoint to ask — connect in this same tick.
-        if store.credentialReady, config.tokenEndpoint.trimmed.isEmpty {
-            client.connect(request)
-            return
-        }
-
-        // Otherwise resolve the credential while the mic keeps recording into the buffer.
-        Task { @MainActor in
-            let storedKey = await store.apiKeyWhenReady()
-            guard self.client === client else { return }
-            do {
-                request.apiKey = try await SonioxAuth.resolveKey(
-                    tokenEndpoint: config.tokenEndpoint, storedKey: storedKey
-                )
-                // The user may have cancelled or started over while we were waiting.
-                guard self.client === client else { return }
-                client.connect(request)
-            } catch {
-                guard self.client === client else { return }
-                self.fail((error as? SonioxAuth.Failure)?.errorDescription ?? "取 token 失败")
-            }
-        }
+        client.start()
     }
 
     func switchToToggleMode() {
@@ -197,6 +147,7 @@ final class DictationEngine: ObservableObject {
         // As soon as you stop talking, not once the transcript is back — waiting out the
         // finalize would add a second of silence for no reason.
         MediaPauser.shared.resumeIfPaused()
+        VolumeDucker.shared.restore()
 
         if discard {
             client?.cancel()
@@ -207,26 +158,24 @@ final class DictationEngine: ObservableObject {
 
         phase = .finalizing
         client?.finish()
-        // Soniox normally answers `finished` ~150ms after EOS. Never hang on it.
+        // Transcribing only starts now, with the whole recording to upload: ~0.6s for a sentence,
+        // longer for a minute of talk, so the budget fits an upload. Never hang past it.
+        let budget: TimeInterval = 45
         let work = DispatchWorkItem { [weak self] in
             L("finalize timed out — using what we have")
             self?.complete(with: self?.transcript ?? "")
         }
         finalizeTimeout = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + budget, execute: work)
     }
 
     // MARK: - Client updates
 
-    private func handle(_ update: SonioxClient.Update) {
+    private func handle(_ update: ChatGPTClient.Update) {
         switch update {
         case .opened:
             everConnected = true
             if phase == .connecting { phase = .listening }
-        case .text(let final, let partial):
-            if phase == .connecting { phase = .listening }
-            finalText = final
-            partialText = partial
         case .finished(let final):
             complete(with: final)
         case .failure(let reason):
@@ -250,10 +199,11 @@ final class DictationEngine: ObservableObject {
         // Sessions that end without passing through end() — the server finishing on its own,
         // a socket that dropped — still owe the music a resume.
         MediaPauser.shared.resumeIfPaused()
+        VolumeDucker.shared.restore()
         client = nil
 
         let config = ConfigStore.shared.config
-        // Last line of defence for the words Soniox still gets wrong despite the term list.
+        // Your own rules for words the transcriber keeps getting wrong.
         let text = Vocabulary.applyCorrections(raw.trimmed, using: config.corrections).trimmed
         guard !text.isEmpty else {
             // Say whether the microphone actually heard anything, because "没听到内容" reads as
@@ -273,35 +223,6 @@ final class DictationEngine: ObservableObject {
             // stayed quiet, because the fix is in System Settings and not in this app.
             fail(everConnected ? (peak < 0.001 ? "「\(device)」没有声音 · 换个输入设备" : "没听到内容")
                                : "没连上转写服务")
-            return
-        }
-
-        guard !config.polish else {
-            // The cleanup pass is a network round trip, so nothing is inserted until it answers
-            // (or gives up). Polisher always returns usable text, so this cannot lose words.
-            phase = .polishing
-            finalText = text
-            partialText = ""
-            // A phase with no way out is a dead hotkey: begin() refuses while polishing, so
-            // anything that hangs here — a keychain prompt nobody answers, a request that outlives
-            // its own timeout — kills fn+Space until the app is restarted, with no pill and no
-            // clue why. The raw transcript is always better than a stuck app.
-            let bail = DispatchWorkItem { [weak self] in
-                guard let self, self.phase == .polishing else { return }
-                L("polish never came back — inserting the raw transcript")
-                self.deliver(text, startedAt: self.startedAt)
-            }
-            finalizeTimeout = bail
-            DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: bail)
-            Task { @MainActor in
-                let key = await ConfigStore.shared.anthropicKeyWhenReady()
-                var polished = await Polisher.polish(text, config: config, apiKey: key)
-                // Corrections again: the rewrite can reintroduce a spelling you have taught it
-                // to fix. Cheap, and idempotent.
-                polished = Vocabulary.applyCorrections(polished, using: config.corrections).trimmed
-                guard self.phase == .polishing else { return }
-                self.deliver(polished.isEmpty ? text : polished, startedAt: self.startedAt)
-            }
             return
         }
 
@@ -387,6 +308,7 @@ final class DictationEngine: ObservableObject {
         cancelPendingWork()
         capture.stop()
         MediaPauser.shared.resumeIfPaused()
+        VolumeDucker.shared.restore()
         client = nil
         message = reason
         phase = .failed

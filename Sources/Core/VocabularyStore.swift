@@ -26,7 +26,7 @@ final class VocabularyStore: ObservableObject {
 
     // MARK: - Reading
 
-    /// The enabled terms, most recently added first, for sending to Soniox.
+    /// The enabled terms, most recently added first.
     var activeTerms: [String] {
         terms.filter(\.enabled).map(\.text)
     }

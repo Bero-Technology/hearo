@@ -4,9 +4,10 @@ import SwiftUI
 
 /// First-run onboarding.
 ///
-/// The one job here is to get a working credential in place *and prove it works* before the
-/// user ever presses the hotkey. Validating against the real Soniox endpoint turns "nothing
-/// happens and I don't know why" into a green tick or a specific error, in one click.
+/// The one job here is to show, before the user ever presses the hotkey, that there is a ChatGPT
+/// login to transcribe with: Hearo has no key of its own and borrows the one the Codex app keeps
+/// in ~/.codex/auth.json. Saying so here turns "nothing happens and I don't know why" into a
+/// green tick or a specific instruction.
 struct WelcomeView: View {
     var onFinish: () -> Void
 
@@ -14,15 +15,10 @@ struct WelcomeView: View {
     /// Live rather than a snapshot: onboarding's whole job is to show the ticks turning green
     /// as you grant things, and this window outlives every `onAppear`.
     @ObservedObject private var permissions = Permissions.shared
-    @State private var draftKey = ""
-    @State private var check: KeyCheck = .idle
+    /// nil once a login is found; otherwise what to do about it.
+    @State private var loginProblem: String? = ChatGPTClient.loginProblem()
 
-    enum KeyCheck: Equatable {
-        case idle, checking, ok
-        case failed(String)
-    }
-
-    private var ready: Bool { store.isConfigured }
+    private var ready: Bool { loginProblem == nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -41,8 +37,7 @@ struct WelcomeView: View {
         .background(Color(nsColor: .windowBackgroundColor))
         .onAppear {
             permissions.refresh()
-            draftKey = store.apiKey
-            if !draftKey.isEmpty { check = .ok }
+            loginProblem = ChatGPTClient.loginProblem()
         }
     }
 
@@ -65,44 +60,30 @@ struct WelcomeView: View {
     }
 
     private var keyStep: some View {
-        step(number: 1, title: "接上 Soniox", done: ready) {
+        step(number: 1, title: "接上 ChatGPT（通过 Codex app）", done: ready) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
-                    SecureField("粘贴你的 Soniox API Key", text: $draftKey)
-                        .textFieldStyle(.roundedBorder)
-                        .onSubmit(verify)
-                    Button(action: verify) {
-                        if check == .checking {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Text("验证")
-                        }
+                    if let loginProblem {
+                        Label(loginProblem, systemImage: "exclamationmark.circle.fill")
+                            .font(Design.metaFont)
+                            .foregroundStyle(Design.bad)
+                    } else {
+                        Label("找到了 Codex 的 ChatGPT 登录", systemImage: "checkmark.circle.fill")
+                            .font(Design.metaFont)
+                            .foregroundStyle(Design.good)
                     }
-                    .disabled(draftKey.trimmed.isEmpty || check == .checking)
+                    Spacer()
+                    Button("重新检查") { loginProblem = ChatGPTClient.loginProblem() }
+                        .controlSize(.small)
                 }
-                checkStatus
-                Link("在 console.soniox.com 建一把 Key →", destination: URL(string: "https://console.soniox.com")!)
+                Link("下载 Codex app，用 ChatGPT 账号登录一次 →",
+                     destination: URL(string: "https://openai.com/codex")!)
                     .font(Design.metaFont)
-                Text("Key 存进\(SecretStore.backendDescription)。也可以在设置里改成指向你自己的 token 端点，那样本机一把长期 Key 都不用存。")
+                Text("Hearo 不存任何 Key：它读 ~/.codex/auth.json 里 Codex 的登录，把录音发给 ChatGPT 的听写接口。登录过期了，打开一次 Codex app 就会刷新。")
                     .font(Design.metaFont)
                     .foregroundStyle(.tertiary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-        }
-    }
-
-    @ViewBuilder private var checkStatus: some View {
-        switch check {
-        case .idle, .checking:
-            EmptyView()
-        case .ok:
-            Label("这把 Key 可用", systemImage: "checkmark.circle.fill")
-                .font(Design.metaFont)
-                .foregroundStyle(Design.good)
-        case .failed(let reason):
-            Label(reason, systemImage: "exclamationmark.circle.fill")
-                .font(Design.metaFont)
-                .foregroundStyle(Design.bad)
         }
     }
 
@@ -154,7 +135,7 @@ struct WelcomeView: View {
 
     private var footer: some View {
         HStack {
-            Text(ready ? "都好了，随时可以说话。" : "先放一把 Key 进来。")
+            Text(ready ? "都好了，随时可以说话。" : "先在 Codex app 里登录 ChatGPT。")
                 .font(Design.metaFont)
                 .foregroundStyle(.secondary)
             Spacer()
@@ -197,21 +178,6 @@ struct WelcomeView: View {
     }
 
     // MARK: - Actions
-
-    private func verify() {
-        let candidate = draftKey.trimmed
-        guard !candidate.isEmpty else { return }
-        check = .checking
-        Task { @MainActor in
-            switch await SonioxAuth.validate(key: candidate) {
-            case .success:
-                store.apiKey = candidate
-                check = .ok
-            case .failure(let failure):
-                check = .failed(failure.errorDescription ?? "验证失败")
-            }
-        }
-    }
 
     private func requestMic() {
         AVCaptureDevice.requestAccess(for: .audio) { granted in

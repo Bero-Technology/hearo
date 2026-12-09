@@ -53,9 +53,9 @@ let palette = CommandLine.arguments.contains("--palette")
 /// skipped by design, and the answer always comes back "pointer" from a code path the fix does not
 /// touch. Two invalid runs went that way before this flag existed.
 let screenTest = CommandLine.arguments.contains("--screen-test")
-/// `--mic-test` opens the microphone, then throws the engine away and opens it again.
+/// `--mic-test` opens the microphone, then throws the audio queue away and opens it again.
 ///
-/// The second half is the point. Replacing the engine is the last step of the recovery ladder in
+/// The second half is the point. Replacing the queue is the last step of the recovery ladder in
 /// AudioCapture, and it only ever runs after a machine has slept — which is not a state a test can
 /// arrange. Without this, the code that has to work on the worst morning of the year would first
 /// run on the worst morning of the year.
@@ -174,18 +174,24 @@ MainActor.assumeIsolated {
             // an error, so counting bytes passes on a dead microphone — which is exactly what this
             // test did the first time it was written.
             let peak = capture.sessionPeak
-            let ok = bytes > 0 && peak >= 0.001
-            print(String(format: "  %@：%d 字节，峰值 %.4f  →  %@", label, bytes, peak,
+            // And sound is not all of the sound. 16 kHz s16le is 32,000 bytes a second; the
+            // AirPods Max sessions on 2026-10-24 delivered a quarter of that with a healthy peak,
+            // and Soniox made what it could of the fragments. The first ~85ms of a start is
+            // latency, not loss, hence 75%.
+            let realtime = Double(bytes) >= 1.2 * 32_000 * 0.75
+            let ok = bytes > 0 && peak >= 0.001 && realtime
+            print(String(format: "  %@：%d 字节（实时应约 38400），峰值 %.4f  →  %@", label, bytes, peak,
                          bytes == 0 ? "一个字节都没收到"
-                                    : (peak < 0.001 ? "全是静音（多半是没有麦克风权限）" : "有声音")))
+                                    : (peak < 0.001 ? "全是静音（多半是没有麦克风权限）"
+                                                    : (realtime ? "有声音" : "有声音，但音频丢了一大截"))))
             return ok
         }
         print("麦克风权限：\(capture.hasPermission ? "有" : "没有")")
         capture.prewarm()
         let first = listen("正常开一次")
         // The recovery path, run on purpose rather than waited for.
-        capture.replaceEngine()
-        let second = listen("换掉 engine 之后再开")
+        capture.replaceQueue()
+        let second = listen("换掉 queue 之后再开")
         print(first && second ? "两次都拿到音频" : "有一次没拿到 —— 恢复这条路是坏的")
         exit(first && second ? 0 : 1)
     }

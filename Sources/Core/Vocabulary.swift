@@ -3,14 +3,13 @@ import Foundation
 /// A word you say every day that the model has never seen is the single biggest source of
 /// "accurate transcript, wrong word". Two layers, because they fail differently:
 ///
-///   1. **Terms** are sent to Soniox as `context.terms` before any audio. The model is biased
-///      toward them while decoding, so "hero" comes out as "Hearo" in the first place. This is
-///      the real fix — it costs nothing at runtime and it also gets casing and spacing right.
+///   1. **Terms** are the words you say that a model has never seen. The ChatGPT dictation route
+///      takes no word list (a `prompt` field is ignored), so today they are a record of what to
+///      correct, not a decoding bias; `terms(...)` is kept for a transcriber that accepts one.
 ///   2. **Corrections** are exact rewrites applied locally to the finished text, for the ones
 ///      that still slip through. Deterministic, instant, and independent of the model.
 ///
-/// Adding a correction also promotes its target into the term list, so layer 2 teaches layer 1
-/// and the mistake stops happening at the source.
+/// Adding a correction also promotes its target into the term list.
 struct Correction: Codable, Equatable, Identifiable {
     var id = UUID().uuidString
     /// What the model keeps hearing.
@@ -20,12 +19,11 @@ struct Correction: Codable, Equatable, Identifiable {
 }
 
 enum Vocabulary {
-    /// Soniox rejects a context over 8,000 tokens. Stay well clear: this is a hint list, and a
-    /// huge one dilutes the bias anyway.
+    /// A hint list, not a dictionary: a huge one dilutes any bias.
     static let termLimit = 400
     static let contextTextLimit = 4_000
 
-    /// Everything worth telling Soniox before it starts decoding.
+    /// Everything worth telling a transcriber before it starts decoding.
     ///
     /// Takes the word list as an argument rather than reaching for the store: this decides what
     /// gets sent off the machine, so it should be a pure function you can test.
@@ -60,7 +58,10 @@ enum Vocabulary {
             // correction people actually want, and matching is case-insensitive anyway.
             guard !from.isEmpty, from != to else { continue }
             let escaped = NSRegularExpression.escapedPattern(for: from)
-            let pattern = containsCJK(from) ? escaped : "\\b\(escaped)\\b"
+            // Bounded by "not a Latin letter or digit" rather than \b. ICU counts 汉字 as word
+            // characters, so \b found no edge in "在Barrel系统里" and the rule silently skipped it —
+            // in the history on 2026-10-25, about one hit in five was a term glued to Chinese.
+            let pattern = containsCJK(from) ? escaped : "(?<![A-Za-z0-9_])\(escaped)(?![A-Za-z0-9_])"
             guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { continue }
             result = regex.stringByReplacingMatches(
                 in: result,

@@ -41,6 +41,12 @@ check("cjk replaces as a substring",
       Vocabulary.applyCorrections("我在用克劳德写代码", using: rules),
       "我在用Claude写代码")
 
+// Soniox does not always put a space between a Latin word and the Chinese around it, and \b
+// sees no boundary between "Barrel" and "系".
+check("latin rules apply when glued to chinese",
+      Vocabulary.applyCorrections("我们在Barrel系统里", using: [Correction(from: "barrel", to: "Bero")]),
+      "我们在Bero系统里")
+
 check("replaces every occurrence",
       Vocabulary.applyCorrections("hero and hero again", using: rules),
       "Hearo and Hearo again")
@@ -246,30 +252,6 @@ check("function keys are recognised",
       "\(KeyNames.isFunctionKey(UInt32(kVK_LeftArrow)))/\(KeyNames.isFunctionKey(UInt32(kVK_F5)))/\(KeyNames.isFunctionKey(UInt32(kVK_Space)))",
       "true/true/false")
 
-print("reconnect keeps words without duplicating them")
-
-// A socket that drops mid-sentence gets reconnected, and the new Soniox session starts with an
-// empty transcript — so whatever the dead one had confirmed must be carried across. The partial
-// tail must NOT be, because the audio behind it is still buffered and about to be transcribed
-// again. Getting this backwards inserts the middle of the sentence twice.
-check("finalised text carries across a drop",
-      SonioxClient.carryOver(carried: "", final: "我需要两个", partial: "啊不"),
-      "我需要两个")
-
-check("the unfinalised tail is dropped, not duplicated",
-      SonioxClient.carryOver(carried: "其次是", final: "我觉得", partial: "我觉"),
-      "其次是我觉得")
-
-check("a second drop accumulates rather than replaces",
-      SonioxClient.carryOver(
-        carried: SonioxClient.carryOver(carried: "", final: "第一段", partial: "第"),
-        final: "第二段", partial: ""),
-      "第一段第二段")
-
-check("a drop before anything was confirmed carries nothing",
-      SonioxClient.carryOver(carried: "", final: "", partial: "半个字"),
-      "")
-
 print("sidekick format")
 
 // A kit written against a different version of the format must still load. Somebody else's file
@@ -370,63 +352,6 @@ check("the real terms still survive it",
         && harvested.contains("stt-rt-v5") && harvested.contains("audio_note") ? "yes" : "no: \(harvested)",
       "yes")
 
-print("polish guards")
-
-// The polished text goes straight into the user's document, so every one of these is a case
-// where inserting the model's reply would be worse than inserting the raw transcript.
-
-check("a leaked thinking tag is stripped",
-      Polisher.sanitize("<thinking>hmm</thinking>我需要一个"),
-      "hmm我需要一个")
-
-check("quoted-back text is unwrapped",
-      Polisher.sanitize("\"我需要一个\""),
-      "我需要一个")
-
-check("a quote inside the text is left alone",
-      Polisher.sanitize("他说\"好\"然后走了"),
-      "他说\"好\"然后走了")
-
-let original = "其次是我觉得。 呃，我觉得我需要两个，啊不对，其实一个就够了。"
-
-check("a real cleanup passes",
-      "\(Polisher.isPlausible("其次，我觉得我需要一个就够了。", from: original))",
-      "true")
-
-// The failure that matters most: the transcript reads like a question, so the model answers it.
-check("an answer instead of a cleanup is rejected",
-      "\(Polisher.isPlausible("你需要一个还是两个取决于你的用途。如果只是本地测试，一个就够了；如果要做高可用，那就至少两个。", from: original))",
-      "false")
-
-check("an empty reply is rejected",
-      "\(Polisher.isPlausible("", from: original))",
-      "false")
-
-check("a reply that ate the sentence is rejected",
-      "\(Polisher.isPlausible("一个。", from: original))",
-      "false")
-
-// Punctuation and inter-script spacing can legitimately make a cleanup slightly longer.
-check("slightly longer is still a cleanup",
-      "\(Polisher.isPlausible("我用 Convex。", from: "我用Convex"))",
-      "true")
-
-// A refusal is an HTTP 200 with an empty content array — reading content[0] would crash, and
-// treating it as text would paste nothing.
-check("a refusal yields no text",
-      Polisher.extractText(from: Data(#"{"stop_reason":"refusal","content":[]}"#.utf8)) ?? "nil",
-      "nil")
-
-check("a truncated reply yields no text",
-      Polisher.extractText(from: Data(#"{"stop_reason":"max_tokens","content":[{"type":"text","text":"我需要一"}]}"#.utf8)) ?? "nil",
-      "nil")
-
-// Thinking blocks come first in the content array, so the text block has to be found by type.
-check("text is found past a leading thinking block",
-      Polisher.extractText(from: Data(#"{"stop_reason":"end_turn","content":[{"type":"thinking","thinking":""},{"type":"text","text":"我需要一个"}]}"#.utf8)) ?? "nil",
-      "我需要一个")
-
-print(failures == 0 ? "\nall good" : "\n\(failures) failing")
 print("insert routes")
 
 // A verdict that never expires keeps punishing an app that has since been fixed; one that expires
@@ -638,5 +563,51 @@ check("屏上只有普通窗口 = 说明不了", placed([window(pid: 200, layer:
 // A zero-width window on the status layer is not a placed icon.
 check("宽度为 0 不算拿到位置",
       placed([window(pid: 200, layer: bar), window(pid: 100, layer: bar, width: 0)]), "dropped")
+
+// MARK: - ChatGPT transcriber
+
+do {
+    let pcm = Data(repeating: 7, count: 32_000)  // one second of 16 kHz mono s16le
+    let wav = ChatGPTClient.wav(pcm)
+    func u32(_ at: Int) -> UInt32 { wav.subdata(in: at..<at + 4).withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) } }
+    check("wav: RIFF/WAVE header", String(decoding: wav.prefix(4), as: UTF8.self) + String(decoding: wav[8..<12], as: UTF8.self), "RIFFWAVE")
+    check("wav: 44-byte header + samples", "\(wav.count)", "\(44 + pcm.count)")
+    check("wav: 16 kHz", "\(u32(24))", "16000")
+    check("wav: data size", "\(u32(40))", "\(pcm.count)")
+}
+do {
+    // A config.json written by a Soniox-era build still loads; its old keys are just ignored.
+    let old = try? JSONDecoder().decode(AppConfig.self, from: Data(
+        #"{"model":"stt-rt-v4","transcriber":"soniox","tokenEndpoint":"https://x","polish":true,"autoInsert":false}"#.utf8))
+    check("old config with Soniox keys still loads", "\(old?.autoInsert.description ?? "nil")", "false")
+}
+
+// MARK: - Updater
+
+print("updater")
+check("0.10.0 is newer than 0.9.3", "\(Updater.isNewer("0.10.0", than: "0.9.3"))", "true")
+check("v-prefixed tag compares", "\(Updater.isNewer("v0.2.0", than: "0.1.0"))", "true")
+check("same version is not newer", "\(Updater.isNewer("0.2.0", than: "0.2"))", "false")
+check("older is not newer", "\(Updater.isNewer("0.1.9", than: "0.2.0"))", "false")
+check("garbage is never newer", "\(Updater.isNewer("latest", than: "0.1.0"))", "false")
+do {
+    let feed = #"{"version":"0.2.0","zip":"https://example.com/Hearo-0.2.0-macos.zip","sha256":"ab"}"#
+    let release = try? JSONDecoder().decode(Updater.Release.self, from: Data(feed.utf8))
+    check("feed decodes", release?.version ?? "nil", "0.2.0")
+}
+// A zip whose hash does not match the feed is refused before anything is unpacked.
+do {
+    let zip = FileManager.default.temporaryDirectory.appendingPathComponent("hearo-selftest.zip")
+    try? Data("not a zip".utf8).write(to: zip)
+    let release = Updater.Release(version: "9.9.9", zip: zip, sha256: String(repeating: "0", count: 64))
+    let semaphore = DispatchSemaphore(value: 0)
+    var outcome = "installed"
+    Task.detached {
+        do { _ = try await Updater.download(release) } catch { outcome = error.localizedDescription }
+        semaphore.signal()
+    }
+    semaphore.wait()
+    check("a tampered download is refused", outcome, "更新包校验不对，没装")
+}
 
 exit(failures == 0 ? 0 : 1)
