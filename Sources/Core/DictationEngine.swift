@@ -39,7 +39,7 @@ final class DictationEngine: ObservableObject {
     var transcript: String { finalText + partialText }
 
     private let capture = AudioCapture()
-    private var client: SonioxClient?
+    private var client: Transcriber?
     /// Distinguishes "you said nothing" from "we never got a socket open".
     private var everConnected = false
     private var startedAt: Date?
@@ -80,8 +80,9 @@ final class DictationEngine: ObservableObject {
 
         let store = ConfigStore.shared
         let config = store.config
+        let usesChatGPT = config.transcriber == .chatgpt
         // Only conclude "not configured" once the keychain has actually been consulted.
-        guard !store.credentialReady || store.isConfigured else {
+        guard usesChatGPT || !store.credentialReady || store.isConfigured else {
             fail("先配置 Soniox API Key")
             NotificationCenter.default.post(name: .hearoOpenSettings, object: nil)
             return
@@ -119,7 +120,7 @@ final class DictationEngine: ObservableObject {
             DispatchQueue.global(qos: .userInitiated).async { TextInjector.prepareTarget() }
         }
 
-        let client = SonioxClient()
+        let client: Transcriber = usesChatGPT ? ChatGPTClient() : SonioxClient()
         client.onUpdate = { [weak self] update in self?.handle(update) }
         self.client = client
 
@@ -163,7 +164,8 @@ final class DictationEngine: ObservableObject {
         }
 
         // Fast path: key already in memory and no endpoint to ask — connect in this same tick.
-        if store.credentialReady, config.tokenEndpoint.trimmed.isEmpty {
+        // ChatGPT needs no Soniox key at all; it reads its login when it uploads.
+        if usesChatGPT || (store.credentialReady && config.tokenEndpoint.trimmed.isEmpty) {
             client.connect(request)
             return
         }
@@ -210,12 +212,15 @@ final class DictationEngine: ObservableObject {
         phase = .finalizing
         client?.finish()
         // Soniox normally answers `finished` ~150ms after EOS. Never hang on it.
+        // ChatGPT only starts transcribing now, with the whole recording to upload: ~0.6s for a
+        // sentence, longer for a minute of talk, so it gets a budget that fits an upload.
+        let budget: TimeInterval = client is ChatGPTClient ? 45 : 2.5
         let work = DispatchWorkItem { [weak self] in
             L("finalize timed out — using what we have")
             self?.complete(with: self?.transcript ?? "")
         }
         finalizeTimeout = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + budget, execute: work)
     }
 
     // MARK: - Client updates

@@ -396,6 +396,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         hint.isEnabled = false
         menu.addItem(hint)
 
+        // Also in the menu, for the same reason as the pet below: the Settings switch sits in a long
+        // window and the first person to need it opened this menu looking for it.
+        let chatgpt = NSMenuItem(title: "用 ChatGPT 转写", action: #selector(toggleChatGPT), keyEquivalent: "")
+        chatgpt.state = ConfigStore.shared.config.transcriber == .chatgpt ? .on : .off
+        chatgpt.target = self
+        menu.addItem(chatgpt)
+
         menu.addItem(.separator())
         // In the menu bar, not only in Settings. It was in Settings alone — below the API key, the
         // token endpoint and the language list — and someone who had asked for the character three
@@ -419,6 +426,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         ConfigStore.shared.config.showPet = on
         if !on { PetController.shared.stop() }
         L("desktop pet setting: \(on ? "on" : "off")")
+        buildStatusItem()
+    }
+
+    @objc private func toggleChatGPT() {
+        let next: TranscriberChoice = ConfigStore.shared.config.transcriber == .chatgpt ? .soniox : .chatgpt
+        ConfigStore.shared.config.transcriber = next
+        L("transcriber: \(next.rawValue)")
         buildStatusItem()
     }
 

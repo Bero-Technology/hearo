@@ -645,4 +645,24 @@ check("屏上只有普通窗口 = 说明不了", placed([window(pid: 200, layer:
 check("宽度为 0 不算拿到位置",
       placed([window(pid: 200, layer: bar), window(pid: 100, layer: bar, width: 0)]), "dropped")
 
+// MARK: - ChatGPT transcriber
+
+do {
+    let pcm = Data(repeating: 7, count: 32_000)  // one second of 16 kHz mono s16le
+    let wav = ChatGPTClient.wav(pcm)
+    func u32(_ at: Int) -> UInt32 { wav.subdata(in: at..<at + 4).withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) } }
+    check("wav: RIFF/WAVE header", String(decoding: wav.prefix(4), as: UTF8.self) + String(decoding: wav[8..<12], as: UTF8.self), "RIFFWAVE")
+    check("wav: 44-byte header + samples", "\(wav.count)", "\(44 + pcm.count)")
+    check("wav: 16 kHz", "\(u32(24))", "16000")
+    check("wav: data size", "\(u32(40))", "\(pcm.count)")
+}
+do {
+    let old = try! JSONDecoder().decode(AppConfig.self, from: Data(#"{"model":"stt-rt-v4"}"#.utf8))
+    check("config without transcriber stays on Soniox", old.transcriber.rawValue, "soniox")
+    let unknown = try! JSONDecoder().decode(AppConfig.self, from: Data(#"{"transcriber":"whisper9"}"#.utf8))
+    check("unknown transcriber falls back instead of failing the file", unknown.transcriber.rawValue, "soniox")
+    let chosen = try! JSONDecoder().decode(AppConfig.self, from: Data(#"{"transcriber":"chatgpt"}"#.utf8))
+    check("chatgpt choice is kept", chosen.transcriber.rawValue, "chatgpt")
+}
+
 exit(failures == 0 ? 0 : 1)

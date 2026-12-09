@@ -96,6 +96,22 @@ struct SettingsView: View {
                         .padding(.top, 10)
                 }
 
+                section("转写服务") {
+                    Picker("", selection: Binding(
+                        get: { store.config.transcriber },
+                        set: { store.config.transcriber = $0 }
+                    )) {
+                        Text("Soniox").tag(TranscriberChoice.soniox)
+                        Text("ChatGPT").tag(TranscriberChoice.chatgpt)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(maxWidth: 220)
+                    caption(store.config.transcriber == .chatgpt
+                        ? "用 Codex app 登录的 ChatGPT 账号转写，不花 Soniox 的钱。松手后整段识别，说话时不出字。非官方接口，随时可能失效。"
+                        : "边说边出字，按 Soniox 用量计费。")
+                }
+
                 section("Soniox") {
                     HStack(spacing: 8) {
                         SecureField("API Key", text: $store.apiKey)

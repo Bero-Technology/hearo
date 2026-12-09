@@ -215,7 +215,15 @@ enum PillDetail: String, Codable, CaseIterable {
     }
 }
 
+/// Who turns the audio into text. Soniox streams words as you talk; ChatGPT (the Codex app's own
+/// dictation, see ChatGPTClient) answers once you let go, on the ChatGPT subscription.
+enum TranscriberChoice: String, Codable, CaseIterable {
+    case soniox
+    case chatgpt
+}
+
 struct AppConfig: Codable, Equatable {
+    var transcriber = TranscriberChoice.soniox
     /// Optional: point at your own endpoint that mints short-lived Soniox keys (the shape
     /// audio_note's /api/soniox-token already returns: `{"apiKey": "..."}`). When set, no
     /// long-lived key is stored on this machine at all.
@@ -341,6 +349,8 @@ struct AppConfig: Codable, Equatable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = AppConfig()
+        // An unknown value (a newer build's choice) falls back rather than failing the whole file.
+        transcriber = (try? c.decodeIfPresent(TranscriberChoice.self, forKey: .transcriber)) ?? d.transcriber
         tokenEndpoint = try c.decodeIfPresent(String.self, forKey: .tokenEndpoint) ?? d.tokenEndpoint
         model = try c.decodeIfPresent(String.self, forKey: .model) ?? d.model
         languageHints = try c.decodeIfPresent([String].self, forKey: .languageHints) ?? d.languageHints
