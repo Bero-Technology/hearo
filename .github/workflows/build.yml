@@ -132,9 +132,12 @@ jobs:
     permissions:
       contents: write
     steps:
+      # Into build/ explicitly: the artifact's root is build/ itself, so without a path the files
+      # land in the working directory and none of the globs below match.
       - uses: actions/download-artifact@v5
         with:
           name: Hearo-app
+          path: build
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
