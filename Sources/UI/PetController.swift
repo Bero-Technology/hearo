@@ -82,7 +82,7 @@ final class PetController: NSObject {
             performance.cue(.begin)
         case .done, .failed:
             performance.cue(.end)
-        case .finalizing, .polishing, .idle:
+        case .finalizing, .idle:
             break
         }
     }

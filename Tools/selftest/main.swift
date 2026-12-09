@@ -252,30 +252,6 @@ check("function keys are recognised",
       "\(KeyNames.isFunctionKey(UInt32(kVK_LeftArrow)))/\(KeyNames.isFunctionKey(UInt32(kVK_F5)))/\(KeyNames.isFunctionKey(UInt32(kVK_Space)))",
       "true/true/false")
 
-print("reconnect keeps words without duplicating them")
-
-// A socket that drops mid-sentence gets reconnected, and the new Soniox session starts with an
-// empty transcript — so whatever the dead one had confirmed must be carried across. The partial
-// tail must NOT be, because the audio behind it is still buffered and about to be transcribed
-// again. Getting this backwards inserts the middle of the sentence twice.
-check("finalised text carries across a drop",
-      SonioxClient.carryOver(carried: "", final: "我需要两个", partial: "啊不"),
-      "我需要两个")
-
-check("the unfinalised tail is dropped, not duplicated",
-      SonioxClient.carryOver(carried: "其次是", final: "我觉得", partial: "我觉"),
-      "其次是我觉得")
-
-check("a second drop accumulates rather than replaces",
-      SonioxClient.carryOver(
-        carried: SonioxClient.carryOver(carried: "", final: "第一段", partial: "第"),
-        final: "第二段", partial: ""),
-      "第一段第二段")
-
-check("a drop before anything was confirmed carries nothing",
-      SonioxClient.carryOver(carried: "", final: "", partial: "半个字"),
-      "")
-
 print("sidekick format")
 
 // A kit written against a different version of the format must still load. Somebody else's file
@@ -376,63 +352,6 @@ check("the real terms still survive it",
         && harvested.contains("stt-rt-v5") && harvested.contains("audio_note") ? "yes" : "no: \(harvested)",
       "yes")
 
-print("polish guards")
-
-// The polished text goes straight into the user's document, so every one of these is a case
-// where inserting the model's reply would be worse than inserting the raw transcript.
-
-check("a leaked thinking tag is stripped",
-      Polisher.sanitize("<thinking>hmm</thinking>我需要一个"),
-      "hmm我需要一个")
-
-check("quoted-back text is unwrapped",
-      Polisher.sanitize("\"我需要一个\""),
-      "我需要一个")
-
-check("a quote inside the text is left alone",
-      Polisher.sanitize("他说\"好\"然后走了"),
-      "他说\"好\"然后走了")
-
-let original = "其次是我觉得。 呃，我觉得我需要两个，啊不对，其实一个就够了。"
-
-check("a real cleanup passes",
-      "\(Polisher.isPlausible("其次，我觉得我需要一个就够了。", from: original))",
-      "true")
-
-// The failure that matters most: the transcript reads like a question, so the model answers it.
-check("an answer instead of a cleanup is rejected",
-      "\(Polisher.isPlausible("你需要一个还是两个取决于你的用途。如果只是本地测试，一个就够了；如果要做高可用，那就至少两个。", from: original))",
-      "false")
-
-check("an empty reply is rejected",
-      "\(Polisher.isPlausible("", from: original))",
-      "false")
-
-check("a reply that ate the sentence is rejected",
-      "\(Polisher.isPlausible("一个。", from: original))",
-      "false")
-
-// Punctuation and inter-script spacing can legitimately make a cleanup slightly longer.
-check("slightly longer is still a cleanup",
-      "\(Polisher.isPlausible("我用 Convex。", from: "我用Convex"))",
-      "true")
-
-// A refusal is an HTTP 200 with an empty content array — reading content[0] would crash, and
-// treating it as text would paste nothing.
-check("a refusal yields no text",
-      Polisher.extractText(from: Data(#"{"stop_reason":"refusal","content":[]}"#.utf8)) ?? "nil",
-      "nil")
-
-check("a truncated reply yields no text",
-      Polisher.extractText(from: Data(#"{"stop_reason":"max_tokens","content":[{"type":"text","text":"我需要一"}]}"#.utf8)) ?? "nil",
-      "nil")
-
-// Thinking blocks come first in the content array, so the text block has to be found by type.
-check("text is found past a leading thinking block",
-      Polisher.extractText(from: Data(#"{"stop_reason":"end_turn","content":[{"type":"thinking","thinking":""},{"type":"text","text":"我需要一个"}]}"#.utf8)) ?? "nil",
-      "我需要一个")
-
-print(failures == 0 ? "\nall good" : "\n\(failures) failing")
 print("insert routes")
 
 // A verdict that never expires keeps punishing an app that has since been fixed; one that expires
@@ -657,12 +576,10 @@ do {
     check("wav: data size", "\(u32(40))", "\(pcm.count)")
 }
 do {
-    let old = try! JSONDecoder().decode(AppConfig.self, from: Data(#"{"model":"stt-rt-v4"}"#.utf8))
-    check("config without transcriber stays on Soniox", old.transcriber.rawValue, "soniox")
-    let unknown = try! JSONDecoder().decode(AppConfig.self, from: Data(#"{"transcriber":"whisper9"}"#.utf8))
-    check("unknown transcriber falls back instead of failing the file", unknown.transcriber.rawValue, "soniox")
-    let chosen = try! JSONDecoder().decode(AppConfig.self, from: Data(#"{"transcriber":"chatgpt"}"#.utf8))
-    check("chatgpt choice is kept", chosen.transcriber.rawValue, "chatgpt")
+    // A config.json written by a Soniox-era build still loads; its old keys are just ignored.
+    let old = try? JSONDecoder().decode(AppConfig.self, from: Data(
+        #"{"model":"stt-rt-v4","transcriber":"soniox","tokenEndpoint":"https://x","polish":true,"autoInsert":false}"#.utf8))
+    check("old config with Soniox keys still loads", "\(old?.autoInsert.description ?? "nil")", "false")
 }
 
 exit(failures == 0 ? 0 : 1)

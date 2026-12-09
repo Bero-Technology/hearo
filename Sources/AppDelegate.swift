@@ -71,15 +71,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // now happens only where it is the answer to something the user just did: the first
         // insert that could not land, or the 去授权 button in settings.
 
-        // Wait for the keychain to actually answer before deciding this is a first run,
-        // otherwise onboarding flashes up in front of people who are already set up.
-        ConfigStore.shared.$credentialReady
-            .filter { $0 }
-            .first()
-            .sink { _ in
-                if !ConfigStore.shared.isConfigured { self.openWelcome() }
-            }
-            .store(in: &subscriptions)
+        // First run, or the Codex login has gone: show what is missing instead of failing on the
+        // first press.
+        if ChatGPTClient.loginProblem() != nil { openWelcome() }
         L("\(AppInfo.name) \(AppInfo.version) ready · hotkeys \(ConfigStore.shared.config.allHotkeys.map(\.display))")
     }
 
@@ -361,7 +355,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func updateStatusIcon(for phase: DictationEngine.Phase) {
         guard let button = statusItem?.button else { return }
         switch phase {
-        case .connecting, .listening, .finalizing, .polishing:
+        case .connecting, .listening, .finalizing:
             button.contentTintColor = NSColor(Design.hot)
         default:
             button.contentTintColor = nil
@@ -396,13 +390,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         hint.isEnabled = false
         menu.addItem(hint)
 
-        // Also in the menu, for the same reason as the pet below: the Settings switch sits in a long
-        // window and the first person to need it opened this menu looking for it.
-        let chatgpt = NSMenuItem(title: "用 ChatGPT 转写", action: #selector(toggleChatGPT), keyEquivalent: "")
-        chatgpt.state = ConfigStore.shared.config.transcriber == .chatgpt ? .on : .off
-        chatgpt.target = self
-        menu.addItem(chatgpt)
-
         menu.addItem(.separator())
         // In the menu bar, not only in Settings. It was in Settings alone — below the API key, the
         // token endpoint and the language list — and someone who had asked for the character three
@@ -426,13 +413,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         ConfigStore.shared.config.showPet = on
         if !on { PetController.shared.stop() }
         L("desktop pet setting: \(on ? "on" : "off")")
-        buildStatusItem()
-    }
-
-    @objc private func toggleChatGPT() {
-        let next: TranscriberChoice = ConfigStore.shared.config.transcriber == .chatgpt ? .soniox : .chatgpt
-        ConfigStore.shared.config.transcriber = next
-        L("transcriber: \(next.rawValue)")
         buildStatusItem()
     }
 
@@ -477,8 +457,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc func openSettings() {
-        // Someone with no credential yet needs onboarding, not a preferences grid.
-        guard ConfigStore.shared.isConfigured else {
+        // Someone with no ChatGPT login yet needs onboarding, not a preferences grid.
+        guard ChatGPTClient.loginProblem() == nil else {
             openWelcome()
             return
         }
@@ -506,7 +486,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             .applicationName: AppInfo.name,
             .applicationVersion: AppInfo.version,
             .credits: NSAttributedString(
-                string: "Soniox 实时转写 · 本地历史 · 无第三方依赖",
+                string: "ChatGPT 听写（借 Codex app 的登录）· 本地历史 · 无第三方依赖",
                 attributes: [.font: NSFont.systemFont(ofSize: 11)]
             ),
         ])

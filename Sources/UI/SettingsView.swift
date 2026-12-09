@@ -74,14 +74,8 @@ struct SettingsView: View {
         }
         return "\(entry.name)（\(entry.kind)）"
     }
-    @State private var keyCheck: WelcomeView.KeyCheck = .idle
     @State private var copiedResetCommand = false
     @State private var addingHotkey: HotkeyManager.Role?
-
-    private let allLanguages: [(code: String, name: String)] = [
-        ("zh", "中文"), ("en", "English"), ("ja", "日本語"), ("ko", "한국어"),
-        ("es", "Español"), ("fr", "Français"), ("de", "Deutsch"),
-    ]
 
     var body: some View {
         ScrollView {
@@ -96,74 +90,8 @@ struct SettingsView: View {
                         .padding(.top, 10)
                 }
 
-                section("转写服务") {
-                    Picker("", selection: Binding(
-                        get: { store.config.transcriber },
-                        set: { store.config.transcriber = $0 }
-                    )) {
-                        Text("Soniox").tag(TranscriberChoice.soniox)
-                        Text("ChatGPT").tag(TranscriberChoice.chatgpt)
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .frame(maxWidth: 220)
-                    caption(store.config.transcriber == .chatgpt
-                        ? "用 Codex app 登录的 ChatGPT 账号转写，不花 Soniox 的钱。松手后整段识别，说话时不出字。非官方接口，随时可能失效。"
-                        : "边说边出字，按 Soniox 用量计费。")
-                }
-
-                section("Soniox") {
-                    HStack(spacing: 8) {
-                        SecureField("API Key", text: $store.apiKey)
-                            .textFieldStyle(.roundedBorder)
-                            .frame(maxWidth: 300)
-                        Button(action: verifyKey) {
-                            if keyCheck == .checking {
-                                ProgressView().controlSize(.small)
-                            } else {
-                                Text("验证")
-                            }
-                        }
-                        .disabled(store.apiKey.trimmed.isEmpty || keyCheck == .checking)
-                    }
-                    keyStatus
-                    Picker("模型", selection: Binding(
-                        get: { store.config.model },
-                        set: { store.config.model = $0 }
-                    )) {
-                        Text("stt-rt-v5").tag("stt-rt-v5")
-                        Text("stt-rt-v4").tag("stt-rt-v4")
-                    }
-                    .pickerStyle(.segmented)
-                    .frame(maxWidth: 220)
-                    caption("存在\(SecretStore.backendDescription)。")
-                }
-
-                section("自建 Token 端点（可选）") {
-                    TextField("https://…/api/soniox-token", text: Binding(
-                        get: { store.config.tokenEndpoint },
-                        set: { store.config.tokenEndpoint = $0 }
-                    ))
-                    .textFieldStyle(.roundedBorder)
-                    .frame(maxWidth: 380)
-                    // Told here rather than discovered as an opaque network failure on the first
-                    // dictation after you close this window.
-                    if let complaint = tokenEndpointComplaint {
-                        Text(complaint)
-                            .font(Design.metaFont)
-                            .foregroundStyle(Design.bad)
-                    }
-                    caption("填了就优先用它：每次听写前换一把短期 Key，本机不存长期密钥。")
-                }
-
-                section("语言") {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 8)], alignment: .leading, spacing: 8) {
-                        ForEach(allLanguages, id: \.code) { language in
-                            languageChip(language)
-                        }
-                    }
-                    .frame(maxWidth: 420, alignment: .leading)
-                    caption("选中的可以在一句话里混说。")
+                section("转写") {
+                    caption("用你在 Codex app 里登录的 ChatGPT 账号转写：Hearo 读 ~/.codex/auth.json 里的登录，把松手时的整段录音发给 ChatGPT 的听写接口。不用另配 API Key，不另外花钱。说话时不出字，松手后约半秒出整段。这是 Codex app 自己在用的非官方接口，随时可能变。")
                 }
 
                 section("词汇表") {
@@ -175,7 +103,7 @@ struct SettingsView: View {
                             .font(Design.metaFont)
                             .foregroundStyle(.secondary)
                     }
-                    caption("人名、产品名、变量名、行话。听写前发给 Soniox，让它解码时就往这些词上靠。")
+                    caption("人名、产品名、变量名、行话的清单。ChatGPT 的听写接口不接受词表，所以它现在不影响识别；下面的「常错修正」照常生效。")
                 }
 
                 section("常错修正") {
@@ -202,43 +130,7 @@ struct SettingsView: View {
                         store.config.corrections.append(Correction())
                     }
                     .controlSize(.small)
-                    caption("兜住词汇表漏掉的。右边那个词会自动进词汇表，所以它会慢慢不再听错。")
-                }
-
-                section("背景说明（可选）") {
-                    TextEditor(text: Binding(
-                        get: { store.config.contextNotes },
-                        set: { store.config.contextNotes = $0 }
-                    ))
-                    .font(.system(size: 12))
-                    .frame(maxWidth: 380, minHeight: 60, maxHeight: 100)
-                    .padding(4)
-                    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
-                    caption("一两句话说明你平时在聊什么。比词汇表弱，用来消歧。")
-                }
-
-                section("说话方式的纠正（可选）") {
-                    Toggle("整理口水词和说到一半的改口", isOn: Binding(
-                        get: { store.config.polish },
-                        set: { store.config.polish = $0; if $0 { store.loadAnthropicKey() } }
-                    ))
-                    if store.config.polish {
-                        SecureField("Anthropic API Key", text: $store.anthropicKey)
-                            .textFieldStyle(.roundedBorder)
-                            .frame(maxWidth: 300)
-                        Picker("模型", selection: Binding(
-                            get: { store.config.polishModel },
-                            set: { store.config.polishModel = $0 }
-                        )) {
-                            Text("Opus 5").tag("claude-opus-5")
-                            Text("Sonnet 5").tag("claude-sonnet-5")
-                            Text("Haiku 4.5").tag("claude-haiku-4-5-20251001")
-                        }
-                        .pickerStyle(.segmented)
-                        .frame(maxWidth: 280)
-                        caption("越往右越快越便宜。默认最右：整理只有 3.5 秒，超了就原样插入。")
-                    }
-                    caption("「我需要两个，啊不对，其实一个就够了」→「我需要一个」。松手后多一次网络往返，而且这段文字会发给 Anthropic —— 所以默认关。出任何问题都会原样插入未整理的转写。")
+                    caption("转写出来以后按规则替换：左边听成了什么，右边改成什么。")
                 }
 
                 section("听写历史") {
@@ -368,10 +260,6 @@ struct SettingsView: View {
                     Toggle("转写完直接插入光标处", isOn: Binding(
                         get: { store.config.autoInsert },
                         set: { store.config.autoInsert = $0 }
-                    ))
-                    Toggle("静音自动断句（endpoint detection）", isOn: Binding(
-                        get: { store.config.endpointDetection },
-                        set: { store.config.endpointDetection = $0 }
                     ))
                     Toggle("说话时把系统音量调到 0", isOn: Binding(
                         get: { store.config.silenceOutputWhileDictating },
@@ -659,71 +547,6 @@ struct SettingsView: View {
                 }
         }
         .buttonStyle(.plain)
-    }
-
-    private func languageChip(_ language: (code: String, name: String)) -> some View {
-        let selected = store.config.languageHints.contains(language.code)
-        return Button {
-            var hints = store.config.languageHints
-            if selected {
-                // Soniox needs at least one hint.
-                guard hints.count > 1 else { return }
-                hints.removeAll { $0 == language.code }
-            } else {
-                hints.append(language.code)
-            }
-            store.config.languageHints = hints
-        } label: {
-            Text(language.name)
-                .font(Design.metaFont)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 5)
-                .background(
-                    selected ? AnyShapeStyle(Design.hot.opacity(0.20)) : AnyShapeStyle(Color.primary.opacity(0.06)),
-                    in: Capsule()
-                )
-                .overlay {
-                    Capsule().strokeBorder(
-                        selected ? Design.hot.opacity(0.55) : Color.clear,
-                        lineWidth: 1
-                    )
-                }
-        }
-        .buttonStyle(.plain)
-    }
-
-    @ViewBuilder private var keyStatus: some View {
-        switch keyCheck {
-        case .idle, .checking:
-            EmptyView()
-        case .ok:
-            Label("这把 Key 可用", systemImage: "checkmark.circle.fill")
-                .font(Design.metaFont).foregroundStyle(Design.good)
-        case .failed(let reason):
-            Label(reason, systemImage: "exclamationmark.circle.fill")
-                .font(Design.metaFont).foregroundStyle(Design.bad)
-        }
-    }
-
-    private func verifyKey() {
-        let candidate = store.apiKey.trimmed
-        keyCheck = .checking
-        Task { @MainActor in
-            switch await SonioxAuth.validate(key: candidate) {
-            case .success: keyCheck = .ok
-            case .failure(let failure): keyCheck = .failed(failure.errorDescription ?? "验证失败")
-            }
-        }
-    }
-
-    private var tokenEndpointComplaint: String? {
-        let raw = store.config.tokenEndpoint.trimmed
-        guard !raw.isEmpty else { return nil }
-        guard let url = URL(string: raw), url.host != nil, let scheme = url.scheme?.lowercased() else {
-            return "URL 不合法"
-        }
-        guard scheme == "https" || url.isLoopback else { return "必须是 https" }
-        return nil
     }
 
     private func dockIcon(show: Bool) {

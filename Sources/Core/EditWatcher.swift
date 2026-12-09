@@ -10,7 +10,7 @@ import ApplicationServices
 ///
 /// After Hearo pastes, it snapshots the focused text field and re-reads it a few times over
 /// the next several seconds. If a word from the transcript turned into a different word, that
-/// pair is proposed: the right spelling goes into the vocabulary so Soniox stops mishearing it,
+/// pair is proposed: the right spelling goes into the vocabulary and a correction is proposed,
 /// and the wrong→right pair is offered as a correction rule.
 @MainActor
 final class EditWatcher {

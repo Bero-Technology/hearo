@@ -58,7 +58,7 @@ struct PillView: View {
     private var showsCapsule: Bool {
         guard usesAvatar else { return true }
         switch engine.phase {
-        case .done, .failed, .polishing: return true
+        case .done, .failed: return true
         default: return displayText != nil
         }
     }
@@ -79,12 +79,6 @@ struct PillView: View {
                 .transition(.scale(scale: 0.4).combined(with: .opacity))
         case .finalizing:
             if !usesAvatar { Waveform(levels: engine.levels, state: .settling) }
-        case .polishing:
-            // A spinner rather than a waveform: the mic is already closed, and the bars would
-            // read as "still listening".
-            ProgressView()
-                .controlSize(.small)
-                .transition(.opacity)
         case .listening:
             if !usesAvatar { Waveform(levels: engine.levels, state: .live) }
         case .connecting, .idle:
@@ -101,7 +95,7 @@ struct PillView: View {
             // Always shown: this is the line that tells you it landed, or that you need to press
             // ⌘V yourself. Hiding it to keep the pill small would hide the one thing you must read.
             return engine.message
-        case .connecting, .listening, .finalizing, .polishing:
+        case .connecting, .listening, .finalizing:
             // A refused press answers here, ahead of the transcript and regardless of the detail
             // setting: it is the one thing on this pill the user is waiting for an answer to.
             if !engine.message.isEmpty { return engine.message }

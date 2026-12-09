@@ -1,30 +1,25 @@
 import Foundation
 
-/// The common shape of a speech-to-text backend, so DictationEngine does not care which one it has.
-/// Every method may be called from the main thread; `onUpdate` is delivered on the main queue.
-protocol Transcriber: AnyObject {
-    var onUpdate: ((SonioxClient.Update) -> Void)? { get set }
-    func connect(_ request: SonioxClient.Request)
-    func supplementTerms(_ extra: [String])
-    func send(_ pcm: Data)
-    func finish()
-    func cancel()
-}
-
-extension SonioxClient: Transcriber {}
-
 /// ChatGPT's own dictation, the call the Codex desktop app makes when you press its microphone:
 /// one recording in, one transcript out, signed in as the ChatGPT account in `~/.codex/auth.json`.
 ///
-/// Unofficial. The route is not a published API and can change without notice, and it runs on a
-/// personal ChatGPT login; Henry chose to accept that (2026-11-18) to stop paying Soniox for
-/// dictation. Same request as github.com/wangnov/codex-asr.
+/// Unofficial. The route is not a published API and can change without notice, and it runs on the
+/// user's own ChatGPT login. Same request as github.com/wangnov/codex-asr.
 ///
-/// What it gives up against Soniox: no partial text while you talk (the pill shows the waveform
-/// only), no speaker labels, no vocabulary biasing. The Codex app keeps the token fresh; this
-/// file only reads it.
-final class ChatGPTClient: Transcriber {
-    var onUpdate: ((SonioxClient.Update) -> Void)?
+/// What a one-shot upload gives up: no partial text while you talk (the pill shows the waveform
+/// only), and no vocabulary biasing — the route ignores a `prompt` field (checked 2026-12-09).
+/// The Codex app keeps the token fresh; this file only reads it.
+///
+/// Every method may be called from the main thread; `onUpdate` is delivered on the main queue.
+final class ChatGPTClient {
+    enum Update {
+        /// Recording has started; there is nothing to connect to until the upload.
+        case opened
+        case finished(final: String)
+        case failure(String)
+    }
+
+    var onUpdate: ((Update) -> Void)?
 
     private let endpoint = URL(string: "https://chatgpt.com/backend-api/transcribe")!
     private let queue = DispatchQueue(label: "\(AppInfo.bundleID).chatgpt")
@@ -34,13 +29,11 @@ final class ChatGPTClient: Transcriber {
     /// Ten minutes of 16 kHz mono s16le; past this a press is a mistake, not a sentence.
     private let byteLimit = 16_000 * 2 * 600
 
-    func connect(_ request: SonioxClient.Request) {
+    func start() {
         // Nothing to open: the audio goes up in one request at the end. Saying "opened" now moves
         // the pill from connecting to listening, which is the truth — the mic is recording.
         emit(.opened)
     }
-
-    func supplementTerms(_ extra: [String]) {}
 
     func send(_ data: Data) {
         queue.async {
@@ -128,13 +121,21 @@ final class ChatGPTClient: Transcriber {
         task?.resume()
     }
 
-    private func emit(_ update: SonioxClient.Update) {
+    private func emit(_ update: Update) {
         DispatchQueue.main.async { self.onUpdate?(update) }
     }
 
     // MARK: - Credentials
 
     struct Failure: Error { let message: String }
+
+    /// nil when there is a ChatGPT login to transcribe with; otherwise what to do about it.
+    /// A file read, so cheap enough to call when a window opens.
+    static func loginProblem() -> String? {
+        do { _ = try Credentials.load(); return nil } catch {
+            return (error as? Failure)?.message ?? "读不到 ChatGPT 登录"
+        }
+    }
 
     struct Credentials {
         let accessToken: String
@@ -179,7 +180,7 @@ final class ChatGPTClient: Transcriber {
 
     // MARK: - WAV
 
-    /// 16 kHz mono s16le, the format AudioCapture already produces for Soniox.
+    /// 16 kHz mono s16le, the format AudioCapture produces.
     static func wav(_ pcm: Data) -> Data {
         func le32(_ v: UInt32) -> Data { withUnsafeBytes(of: v.littleEndian) { Data($0) } }
         func le16(_ v: UInt16) -> Data { withUnsafeBytes(of: v.littleEndian) { Data($0) } }

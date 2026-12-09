@@ -2,7 +2,7 @@ import AudioToolbox
 import AVFoundation
 import CoreAudio
 
-/// Mic -> 16 kHz mono s16le PCM, which is exactly what the Soniox realtime socket wants.
+/// Mic -> 16 kHz mono s16le PCM, wrapped into a WAV for the transcriber.
 ///
 /// An input-only AudioQueue, deliberately not AVAudioEngine. On macOS the engine's input node is
 /// one half of a duplex unit whose other half is the *default output device*, and it runs on that
@@ -20,7 +20,7 @@ import CoreAudio
 /// is ignored on purpose — switching microphones halfway through a sentence is never what you meant
 /// — and picked up by the next `start()`.
 final class AudioCapture {
-    /// 16 kHz mono, interleaved Int16 — Soniox `audio_format: "pcm_s16le"`. The queue resamples and
+    /// 16 kHz mono, interleaved Int16 (s16le). The queue resamples and
     /// downmixes to this from whatever the device produces.
     private var target = AudioStreamBasicDescription(
         mSampleRate: 16_000, mFormatID: kAudioFormatLinearPCM,
