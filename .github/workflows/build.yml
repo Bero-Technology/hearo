@@ -147,4 +147,4 @@ jobs:
           shopt -s nullglob
           assets=(build/*.zip build/*.pkg build/latest.json build/install.sh)
           printf 'publishing: %s\n' "${assets[@]}"
-          gh release create "$GITHUB_REF_NAME" "${assets[@]}" --generate-notes
+          gh release create "$GITHUB_REF_NAME" "${assets[@]}" --generate-notes --repo "$GITHUB_REPOSITORY"
