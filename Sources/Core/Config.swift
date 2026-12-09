@@ -225,6 +225,8 @@ struct AppConfig: Codable, Equatable {
     /// when Accessibility permission is missing.
     var autoInsert = true
     var launchAtLogin = false
+    /// Download and install new releases by itself. See Updater.
+    var autoUpdate = true
     /// Keep a local record of what you dictated.
     ///
     /// On by default — it is the only place a transcript that failed to insert survives, and the
@@ -323,6 +325,7 @@ struct AppConfig: Codable, Equatable {
         }
         autoInsert = try c.decodeIfPresent(Bool.self, forKey: .autoInsert) ?? d.autoInsert
         launchAtLogin = try c.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? d.launchAtLogin
+        autoUpdate = try c.decodeIfPresent(Bool.self, forKey: .autoUpdate) ?? d.autoUpdate
         showDockIcon = try c.decodeIfPresent(Bool.self, forKey: .showDockIcon) ?? d.showDockIcon
         allowSignalControl = try c.decodeIfPresent(Bool.self, forKey: .allowSignalControl) ?? d.allowSignalControl
         keepHistory = try c.decodeIfPresent(Bool.self, forKey: .keepHistory) ?? d.keepHistory

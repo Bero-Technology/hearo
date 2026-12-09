@@ -582,4 +582,32 @@ do {
     check("old config with Soniox keys still loads", "\(old?.autoInsert.description ?? "nil")", "false")
 }
 
+// MARK: - Updater
+
+print("updater")
+check("0.10.0 is newer than 0.9.3", "\(Updater.isNewer("0.10.0", than: "0.9.3"))", "true")
+check("v-prefixed tag compares", "\(Updater.isNewer("v0.2.0", than: "0.1.0"))", "true")
+check("same version is not newer", "\(Updater.isNewer("0.2.0", than: "0.2"))", "false")
+check("older is not newer", "\(Updater.isNewer("0.1.9", than: "0.2.0"))", "false")
+check("garbage is never newer", "\(Updater.isNewer("latest", than: "0.1.0"))", "false")
+do {
+    let feed = #"{"version":"0.2.0","zip":"https://example.com/Hearo-0.2.0-macos.zip","sha256":"ab"}"#
+    let release = try? JSONDecoder().decode(Updater.Release.self, from: Data(feed.utf8))
+    check("feed decodes", release?.version ?? "nil", "0.2.0")
+}
+// A zip whose hash does not match the feed is refused before anything is unpacked.
+do {
+    let zip = FileManager.default.temporaryDirectory.appendingPathComponent("hearo-selftest.zip")
+    try? Data("not a zip".utf8).write(to: zip)
+    let release = Updater.Release(version: "9.9.9", zip: zip, sha256: String(repeating: "0", count: 64))
+    let semaphore = DispatchSemaphore(value: 0)
+    var outcome = "installed"
+    Task.detached {
+        do { _ = try await Updater.download(release) } catch { outcome = error.localizedDescription }
+        semaphore.signal()
+    }
+    semaphore.wait()
+    check("a tampered download is refused", outcome, "更新包校验不对，没装")
+}
+
 exit(failures == 0 ? 0 : 1)

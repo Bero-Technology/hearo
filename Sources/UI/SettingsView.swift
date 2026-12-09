@@ -275,6 +275,11 @@ struct SettingsView: View {
                         get: { store.config.launchAtLogin },
                         set: { store.config.launchAtLogin = $0; LoginItem.set(enabled: $0) }
                     ))
+                    Toggle("自动更新到最新版本", isOn: Binding(
+                        get: { store.config.autoUpdate },
+                        set: { store.config.autoUpdate = $0 }
+                    ))
+                    caption("每 6 小时看一次 GitHub 上的最新版本，有新的就在后台下载、校验，等你没在说话时换上去（重启不到一秒，权限不会掉）。当前 \(AppInfo.version)。")
                     Toggle("允许脚本用信号控制（kill -USR1）", isOn: Binding(
                         get: { store.config.allowSignalControl },
                         set: { store.config.allowSignalControl = $0 }

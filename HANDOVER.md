@@ -4,7 +4,7 @@
 （README 是给用户的，讲功能和取舍；这一份是给你的，讲地形和陷阱。）
 
 **这份文件只放不怎么变的东西。** 会变的——哪个分支是活的、什么在飞、最近在修什么——在
-置顶的 [issue #19](https://github.com/Henry8772/hearo/issues/19)，每一段带日期，有变化就追加
+置顶的 [issue #19](https://github.com/Bero-Technology/hearo/issues/19)，每一段带日期，有变化就追加
 评论。两边分工是按**变化速度**切的：写在一起的话，状态那节会悄悄过期，而没人知道它过期了。
 
 _本文件最后核对：2026-09-06。_
@@ -13,7 +13,7 @@ _本文件最后核对：2026-09-06。_
 
 ## 1. 这是什么
 
-macOS 菜单栏听写工具。**按住一个键说话，松手，文字落在光标处。** 转写走 Soniox 实时 API。
+macOS 菜单栏听写工具。**按住一个键说话，松手，文字落在光标处。** 转写借 Codex app 的 ChatGPT 登录（`~/.codex/auth.json`），松手后整段上传 ChatGPT 的听写接口。没有任何 API Key。
 
 - 纯 Swift + 系统框架，**零第三方依赖**，没有 Xcode 工程、没有包管理器
 - 整个构建就是 `build.sh` 里的一条 `swiftc`
@@ -23,7 +23,7 @@ macOS 菜单栏听写工具。**按住一个键说话，松手，文字落在光
 ## 2. 三条命令跑起来
 
 ```bash
-cd /Users/jz/Coding/bero-talk     # 远端 github.com/Henry8772/hearo
+git clone https://github.com/Bero-Technology/hearo.git && cd hearo   # github.com/Bero-Technology/hearo
 ./build.sh --install              # 编译 + 装进 /Applications + 启动
 ./test.sh                         # 115 项纯逻辑自测，跑完约 20 秒
 ```
@@ -51,11 +51,10 @@ Tools/ 下的全部脚本**——`git diff main origin/dev` 是 5854 行删除�
 Sources/Core/   29 个文件，没有 UI 的一切
   DictationEngine   会话状态机（idle→connecting→listening→finalizing→polishing→done）
   AudioCapture      麦克风 → 16kHz mono s16le
-  SonioxClient      实时 WebSocket；SonioxAuth 管 token
+  ChatGPTClient     录音攒满、松手后一次上传；读 ~/.codex/auth.json 的登录
+  Updater           读 releases/latest/download/latest.json，校验后自己替换自己
   TextInjector      把文字送进别的 App（先直接写输入框，不行就合成 ⌘V）；InsertRoute 记住哪些 App 会撒谎
   Hotkey            两套后端：Carbon 管 ⌘⌥⌃⇧ 组合，CGEventTap 管 fn（Carbon 没有 fn 修饰位）
-  SecretStore       API key；**故意不用钥匙串**，用 0600 文件（理由见文件内注释）
-  Polisher          可选的「说话方式纠正」，走 Anthropic API，默认关
   Vocabulary/Term/ScreenContext/EditWatcher/Seeder   准确度那一层
   Sidekick*/Pet*/Live2DCatalog/CharacterImport       桌面角色那一层
 
@@ -104,10 +103,10 @@ log show --predicate 'subsystem == "com.henryzhang.hearo"' --last 10m --style co
   `./Tools/fetch-live2d.sh` 下到 `~/Library/Application Support/Hearo/Live2D/`。
   新克隆的机器上角色列表是空的，这是对的。
 - **没有任何电影素材。** issue #18 涉及从《牛来》截帧做角色，那些字节一个都不许进仓库（MIT 开源）。
-- **没有密钥。** API key 在 `~/Library/Application Support/Hearo/credentials.json`（0600）。
+- **没有密钥。** 2026-12 起 Soniox 和 Anthropic 两条路都删了，App 不存任何 Key；转写用的是用户自己 Codex app 的登录。
 
 用户数据全部在 `~/Library/Application Support/Hearo/`：
-`config.json` `credentials.json` `history.jsonl` `vocabulary.json` `palettes.json`
+`config.json` `history.jsonl` `vocabulary.json` `palettes.json`
 `insert-routes.json` `Live2D/` `Sidekicks/`
 
 > **规矩：这个目录里的东西是用户的，即使是你自己刚建的。要删先问。**
@@ -171,7 +170,7 @@ README 里「设计上的几个决定」那节有完整版。
 
 ## 9. 现在的状态
 
-**不在这里。** 看置顶的 [issue #19](https://github.com/Henry8772/hearo/issues/19)——那里每段带
+**不在这里。** 看置顶的 [issue #19](https://github.com/Bero-Technology/hearo/issues/19)——那里每段带
 日期。这份文件里如果出现"目前""最近"这类词，多半已经过期，以 issue 为准。
 
 ## 10. 用户是谁

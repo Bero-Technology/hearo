@@ -71,6 +71,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // now happens only where it is the answer to something the user just did: the first
         // insert that could not land, or the 去授权 button in settings.
 
+        Updater.shared.isBusy = { [weak self] in
+            guard let self else { return false }
+            return self.engine.phase != .idle && self.engine.phase != .done && self.engine.phase != .failed
+        }
+        Updater.shared.start()
+
         // First run, or the Codex login has gone: show what is missing instead of failing on the
         // first press.
         if ChatGPTClient.loginProblem() != nil { openWelcome() }
@@ -404,6 +410,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(to: menu, title: "词汇表…", action: #selector(openVocabulary), key: "v", modifiers: [.command, .shift])
         add(to: menu, title: "设置…", action: #selector(openSettings), key: ",", modifiers: [.command])
         menu.addItem(.separator())
+        add(to: menu, title: updateMenuTitle, action: #selector(checkForUpdates))
         add(to: menu, title: "关于 \(AppInfo.name)", action: #selector(showAbout))
         add(to: menu, title: "退出", action: #selector(quit), key: "q", modifiers: [.command])
     }
@@ -414,6 +421,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !on { PetController.shared.stop() }
         L("desktop pet setting: \(on ? "on" : "off")")
         buildStatusItem()
+    }
+
+    private var updateMenuTitle: String {
+        switch Updater.shared.state {
+        case .idle: return "检查更新…"
+        case .checking: return "正在检查更新…"
+        case .downloading(let v): return "正在下载 \(v)…"
+        case .ready(let v): return "重启并更新到 \(v)"
+        case .upToDate: return "已是最新（\(AppInfo.version)）· 再查一次"
+        case .failed(let why): return "更新失败：\(why) · 重试"
+        }
+    }
+
+    @objc private func checkForUpdates() {
+        Updater.shared.check(manual: true)
     }
 
     @objc private func openCharacterPicker() {
