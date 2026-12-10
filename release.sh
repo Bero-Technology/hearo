@@ -109,6 +109,19 @@ if [[ $NOTARIZE == 1 ]]; then
   xcrun stapler staple "$PKG"
 fi
 
+# --- dmg ------------------------------------------------------------------------------------
+
+# The app inside is already signed and stapled; the image itself gets a signature too so the
+# download is checked as one piece.
+DMG="build/$APP_NAME-$VERSION.dmg"
+Tools/make-dmg.sh "$APP" "$DMG"
+codesign --sign "$APP_IDENTITY" --timestamp "$DMG"
+if [[ $NOTARIZE == 1 ]]; then
+  echo "notarizing the disk image…"
+  notarize "$DMG"
+  xcrun stapler staple "$DMG"
+fi
+
 # --- prove it ---------------------------------------------------------------------------------
 
 echo
