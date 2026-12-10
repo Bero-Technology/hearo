@@ -75,7 +75,7 @@ jobs:
 
       - name: Build unsigned
         if: env.SIGNED != 'true'
-        run: ./build.sh --universal --zip --pkg
+        run: ./build.sh --universal --zip --pkg --dmg
 
       # The feed the app's updater and install.sh read. Attached to every release, so
       # releases/latest/download/latest.json always names the newest one.
@@ -118,6 +118,7 @@ jobs:
           path: |
             build/*.zip
             build/*.pkg
+            build/*.dmg
             build/latest.json
             build/install.sh
           if-no-files-found: error
@@ -145,6 +146,6 @@ jobs:
           # The .pkg only exists on the signed path; shipping a glob that matched nothing would
           # fail the release for the one artifact that is optional.
           shopt -s nullglob
-          assets=(build/*.zip build/*.pkg build/latest.json build/install.sh)
+          assets=(build/*.zip build/*.pkg build/*.dmg build/latest.json build/install.sh)
           printf 'publishing: %s\n' "${assets[@]}"
           gh release create "$GITHUB_REF_NAME" "${assets[@]}" --generate-notes --repo "$GITHUB_REPOSITORY"

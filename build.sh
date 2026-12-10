@@ -6,6 +6,7 @@
 #   ./build.sh --universal     -> arm64 + x86_64 in one bundle
 #   ./build.sh --zip           -> also build/Hearo-<version>-macos.zip
 #   ./build.sh --pkg           -> also build/Hearo-<version>.pkg (double-click installer)
+#   ./build.sh --dmg           -> also build/Hearo-<version>.dmg (drag to Applications)
 #   HEARO_VERSION=1.2.3 ./build.sh ...   stamps that version (CI passes the release tag)
 #   ./build.sh --install       -> also copy to /Applications and relaunch
 #   ./build.sh --install --reset-tcc
@@ -23,6 +24,7 @@ INSTALL=0
 UNIVERSAL=0
 MAKE_ZIP=0
 MAKE_PKG=0
+MAKE_DMG=0
 RESET_TCC=0
 for arg in "$@"; do
   case "$arg" in
@@ -30,6 +32,7 @@ for arg in "$@"; do
     --universal) UNIVERSAL=1 ;;
     --zip)       MAKE_ZIP=1 ;;
     --pkg)       MAKE_PKG=1 ;;
+    --dmg)       MAKE_DMG=1 ;;
     --reset-tcc) RESET_TCC=1 ;;
     *) echo "unknown option: $arg" >&2; exit 2 ;;
   esac
@@ -182,6 +185,10 @@ if [[ $MAKE_PKG == 1 ]]; then
     --install-location /Applications "$PKG" >/dev/null
   rm -rf "$PKGROOT" "$PKGROOT.plist"
   echo "packaged $PKG"
+fi
+
+if [[ $MAKE_DMG == 1 ]]; then
+  Tools/make-dmg.sh "$APP" "build/$APP_NAME-$VERSION.dmg"
 fi
 
 if [[ $INSTALL == 1 ]]; then

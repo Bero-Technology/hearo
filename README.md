@@ -57,12 +57,16 @@ curl -fsSL https://github.com/Bero-Technology/hearo/releases/latest/download/ins
 下载最新版（arm64 + x86_64 通用），校验 SHA-256，装进 `/Applications`，启动。再跑一次就是更新。
 不需要 Xcode。用 `curl` 下载的文件不带 quarantine 标记，所以**不会弹「无法验证开发者」**。macOS 14+。
 
-### 安装包（.pkg）
+### 磁盘映像（.dmg）或安装包（.pkg）
 
-[Releases](https://github.com/Bero-Technology/hearo/releases/latest) 里的 `Hearo-<版本>.pkg`，双击安装。
+[Releases](https://github.com/Bero-Technology/hearo/releases/latest) 里有两种：
 
-> 目前的包没有 Apple Developer ID 签名和公证，所以浏览器下载的 .pkg 第一次打开会被拦：
-> 去 **系统设置 → 隐私与安全性**，点「仍要打开」，再装一次。上面那行命令没有这一步。
+- `Hearo-<版本>.dmg`：打开，把 Hearo 拖进旁边的「应用程序」。
+- `Hearo-<版本>.pkg`：双击，一路下一步。
+
+> 目前没有 Apple Developer ID 签名和公证。不管 .dmg 还是 .pkg，用浏览器下载后第一次打开都会被拦
+> （拦的是「浏览器下载 + 没公证」，不是文件格式）：去 **系统设置 → 隐私与安全性**，点「仍要打开」。
+> 上面那行命令没有这一步。
 
 ### 首次启动
 
@@ -84,12 +88,12 @@ curl -fsSL https://github.com/Bero-Technology/hearo/releases/latest/download/ins
 git tag v0.2.1 && git push origin v0.2.1
 ```
 
-CI 用 tag 里的版本号编通用二进制，发布 `Hearo-<版本>-macos.zip`、`Hearo-<版本>.pkg`、
+CI 用 tag 里的版本号编通用二进制，发布 `Hearo-<版本>-macos.zip`、`.dmg`、`.pkg`、
 `install.sh` 和 `latest.json`（版本号 + zip 地址 + SHA-256）到这个 tag 的 Release。
 所有已安装的 Hearo 读的就是 `releases/latest/download/latest.json`，几个小时内都会自己升上去。
 
 配了 `MACOS_CERTIFICATES_P12` / `NOTARY_KEY_P8` 等 secrets 时走 `release.sh`，出 Developer ID
-签名 + 公证的包（双击 .pkg 不再被拦）。
+签名 + 公证的 .dmg 和 .pkg（双击不再被拦）。
 
 ## 权限为什么不会掉
 
@@ -216,7 +220,7 @@ kill -USR2 $(pgrep -x Hearo)   # 丢弃当前这一段
 ```bash
 ./build.sh              # build/Hearo.app，约 20s
 ./build.sh --install    # 编完装进 /Applications 并启动
-./build.sh --universal --zip --pkg   # 发布用的三件套
+./build.sh --universal --zip --pkg --dmg   # 发布用的几件套
 ./test.sh               # 纯逻辑自测，用 app 自己的源码，不碰麦克风、不联网
 ./build/Hearo.app/Contents/MacOS/Hearo   # 前台跑，日志直接打到 stderr
 /usr/bin/log show --predicate 'subsystem == "com.henryzhang.hearo"' --last 5m --style compact
