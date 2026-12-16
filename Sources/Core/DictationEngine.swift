@@ -135,6 +135,9 @@ final class DictationEngine: ObservableObject {
         client.start()
     }
 
+    /// Shorter than this, a hold-key press is a tap, not dictation.
+    static let minimumHold: TimeInterval = 0.4
+
     func switchToToggleMode() {
         guard isActive else { return }
         mode = .toggle
@@ -148,6 +151,17 @@ final class DictationEngine: ObservableObject {
         // finalize would add a second of silence for no reason.
         MediaPauser.shared.resumeIfPaused()
         VolumeDucker.shared.restore()
+
+        // A tap on the hold key is not a sentence. Letting it through to the transcriber came back
+        // as "「DJI MIC MINI」没有声音 · 换个输入设备": the mic was fine, it just never got time to
+        // hear anything, and the message sent people off to System Settings for nothing.
+        let held = Date().timeIntervalSince(startedAt ?? .distantPast)
+        if !discard, mode == .hold, held < Self.minimumHold {
+            L(String(format: "hold released after %.0fms — too short, discarded", held * 1000))
+            client?.cancel()
+            fail("按住快捷键说话，说完再松开")
+            return
+        }
 
         if discard {
             client?.cancel()

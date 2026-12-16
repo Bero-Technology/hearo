@@ -74,7 +74,8 @@ struct SettingsView: View {
         }
         return "\(entry.name)（\(entry.kind)）"
     }
-    @State private var copiedResetCommand = false
+    @State private var showLooks = false
+    @State private var loginProblem: String?
     @State private var addingHotkey: HotkeyManager.Role?
 
     var body: some View {
@@ -91,19 +92,16 @@ struct SettingsView: View {
                 }
 
                 section("转写") {
-                    caption("用你在 Codex app 里登录的 ChatGPT 账号转写：Hearo 读 ~/.codex/auth.json 里的登录，把松手时的整段录音发给 ChatGPT 的听写接口。不用另配 API Key，不另外花钱。说话时不出字，松手后约半秒出整段。这是 Codex app 自己在用的非官方接口，随时可能变。")
-                }
-
-                section("词汇表") {
-                    HStack(spacing: 8) {
-                        Button("打开词汇表…") {
-                            NotificationCenter.default.post(name: .hearoOpenVocabulary, object: nil)
-                        }
-                        Text("\(VocabularyStore.shared.terms.count) 个词")
-                            .font(Design.metaFont)
-                            .foregroundStyle(.secondary)
+                    if let problem = loginProblem {
+                        Label(problem, systemImage: "exclamationmark.circle.fill")
+                            .foregroundStyle(.orange)
+                        Link("下载 Codex app，用 ChatGPT 账号登录一次 →",
+                             destination: URL(string: "https://openai.com/codex")!)
+                    } else {
+                        Label("已连上 ChatGPT（用 Codex app 的登录）", systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(.green)
                     }
-                    caption("人名、产品名、变量名、行话的清单。ChatGPT 的听写接口不接受词表，所以它现在不影响识别；下面的「常错修正」照常生效。")
+                    caption("不用 API Key，不另外花钱。登录过期了，打开一次 Codex app 就会刷新。")
                 }
 
                 section("常错修正") {
@@ -154,44 +152,31 @@ struct SettingsView: View {
                     caption("`~/Library/Application Support/Hearo/history.jsonl`，明文、一行一条。关掉会连同已有记录一起删除。")
                 }
 
-                section("听写时的浮窗") {
-                    Picker("", selection: Binding(
-                        get: { store.config.pillDetail },
-                        set: { store.config.pillDetail = $0 }
-                    )) {
-                        ForEach(PillDetail.allCases, id: \.self) { detail in
-                            Text(detail.label).tag(detail)
+                section("外观") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Picker("", selection: Binding(
+                            get: { store.config.pillDetail },
+                            set: { store.config.pillDetail = $0 }
+                        )) {
+                            ForEach(PillDetail.allCases, id: \.self) { detail in
+                                Text(detail.label).tag(detail)
+                            }
                         }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .frame(maxWidth: 260)
-                    caption("插入结果那条提示三档都会显示。")
-                }
-
-                section("听写时显示什么") {
-                    Picker("", selection: Binding(
-                        get: { store.config.pillStyle },
-                        set: { store.config.pillStyle = $0 }
-                    )) {
-                        ForEach(PillStyle.allCases, id: \.self) { style in
-                            Text(style.label).tag(style)
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .frame(maxWidth: 260)
+                        Picker("", selection: Binding(
+                            get: { store.config.pillStyle },
+                            set: { store.config.pillStyle = $0 }
+                        )) {
+                            ForEach(PillStyle.allCases, id: \.self) { style in
+                                Text(style.label).tag(style)
+                            }
                         }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .frame(maxWidth: 200)
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .frame(maxWidth: 200)
-
-                    caption(store.config.pillStyle == .avatar
-                        ? "角色代替波形，跟着你的声音动。"
-                        : "默认只有波形，不用装任何东西。")
-                }
-
-                section("角色") {
-                    // The toggle first, then who it is, then the way to change them — the order
-                    // someone actually thinks in. It used to be the other way round, with the switch
-                    // that decides whether any of this appears sitting underneath the thing it
-                    // decides about.
                     Toggle("听写时召唤桌面角色", isOn: Binding(
                         get: { store.config.showPet },
                         set: {
@@ -200,60 +185,66 @@ struct SettingsView: View {
                         }
                     ))
 
-                    HStack(spacing: 10) {
-                        // The character, not the word for it. Everywhere else in this app learned
-                        // the same lesson — a name is not a description, and "Wanko" tells you
-                        // nothing about the dog in the bowl.
-                        currentCharacterThumbnail
-                        Text(currentCharacterName)
-                            .font(.system(size: 13, weight: .medium))
-                        Button("挑一个…") { CharacterPicker.shared.show() }
-                    }
-
-                    caption(Live2DView.isAvailable
-                        ? "按下热键时它从浮窗后面爬出来，跟着你的声音动，说完自己走掉。浮窗的角色模式和桌宠共用这个选择。"
-                        : "跑一次 ./Tools/fetch-live2d.sh 可以装上 Live2D 角色。")
-
-                    // Under the character, because that is what it is about: the bar wears the
-                    // character's colours unless you say otherwise.
-                    Divider().padding(.vertical, 4)
-                    Text("波形颜色").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-
-                    Picker("", selection: Binding(
-                        get: { store.config.waveformTint },
-                        set: { tint in
-                            store.config.waveformTint = tint
-                            // Seeded from whatever is on screen right now, so switching to 自己调
-                            // starts from what you were looking at instead of from black.
-                            if tint == .custom, store.config.waveformColors.count != 2 {
-                                let now = PaletteStore.shared.accent
-                                store.config.waveformColors = [
-                                    PaletteStore.hex(now?.0 ?? Design.warm),
-                                    PaletteStore.hex(now?.1 ?? Design.hot),
-                                ]
+                    DisclosureGroup("角色和波形颜色", isExpanded: $showLooks) {
+                        VStack(alignment: .leading, spacing: 9) {
+                            HStack(spacing: 10) {
+                                // The character, not the word for it. Everywhere else in this app learned
+                                // the same lesson — a name is not a description, and "Wanko" tells you
+                                // nothing about the dog in the bowl.
+                                currentCharacterThumbnail
+                                Text(currentCharacterName)
+                                    .font(.system(size: 13, weight: .medium))
+                                Button("挑一个…") { CharacterPicker.shared.show() }
                             }
-                            PaletteStore.shared.refresh()
-                        }
-                    )) {
-                        ForEach(WaveformTint.allCases, id: \.self) { Text($0.label).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .frame(maxWidth: 260)
 
-                    HStack(spacing: 10) {
-                        if store.config.waveformTint == .custom {
-                            ColorPicker("", selection: customBinding(0)).labelsHidden()
-                            ColorPicker("", selection: customBinding(1)).labelsHidden()
-                        }
-                        // The bar itself, at the size it appears in the HUD. A pair of swatches
-                        // shows two colours; the thing being chosen is the ramp between them.
-                        RoundedRectangle(cornerRadius: 3)
-                            .fill(palette.gradient)
-                            .frame(width: 160, height: 10)
-                    }
+                            caption(Live2DView.isAvailable
+                                ? "按下热键时它从浮窗后面爬出来，跟着你的声音动，说完自己走掉。浮窗的角色模式和桌宠共用这个选择。"
+                                : "跑一次 ./Tools/fetch-live2d.sh 可以装上 Live2D 角色。")
 
-                    caption(waveformCaption)
+                            // Under the character, because that is what it is about: the bar wears the
+                            // character's colours unless you say otherwise.
+                            Divider().padding(.vertical, 4)
+                            Text("波形颜色").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+
+                            Picker("", selection: Binding(
+                                get: { store.config.waveformTint },
+                                set: { tint in
+                                    store.config.waveformTint = tint
+                                    // Seeded from whatever is on screen right now, so switching to 自己调
+                                    // starts from what you were looking at instead of from black.
+                                    if tint == .custom, store.config.waveformColors.count != 2 {
+                                        let now = PaletteStore.shared.accent
+                                        store.config.waveformColors = [
+                                            PaletteStore.hex(now?.0 ?? Design.warm),
+                                            PaletteStore.hex(now?.1 ?? Design.hot),
+                                        ]
+                                    }
+                                    PaletteStore.shared.refresh()
+                                }
+                            )) {
+                                ForEach(WaveformTint.allCases, id: \.self) { Text($0.label).tag($0) }
+                            }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                            .frame(maxWidth: 260)
+
+                            HStack(spacing: 10) {
+                                if store.config.waveformTint == .custom {
+                                    ColorPicker("", selection: customBinding(0)).labelsHidden()
+                                    ColorPicker("", selection: customBinding(1)).labelsHidden()
+                                }
+                                // The bar itself, at the size it appears in the HUD. A pair of swatches
+                                // shows two colours; the thing being chosen is the ramp between them.
+                                RoundedRectangle(cornerRadius: 3)
+                                    .fill(palette.gradient)
+                                    .frame(width: 160, height: 10)
+                            }
+
+                            caption(waveformCaption)
+                
+                        }
+                        .padding(.top, 6)
+                    }
                 }
 
                 section("行为") {
@@ -261,16 +252,23 @@ struct SettingsView: View {
                         get: { store.config.autoInsert },
                         set: { store.config.autoInsert = $0 }
                     ))
-                    Toggle("说话时把系统音量调到 0", isOn: Binding(
-                        get: { store.config.silenceOutputWhileDictating },
-                        set: { store.config.silenceOutputWhileDictating = $0 }
-                    ))
-                    caption("不是暂停，是把当前输出设备的音量拧到 0，说完拧回原来的数。默认开：它不需要判断「有没有东西在响」，也不需要任何权限，写下去的和写回来的是同一个数。说话中途你自己动了音量，就不再动它。HDMI、AirPlay 这类音量在硬件里的设备改用静音。")
-                    Toggle("说话时先把正在放的东西暂停", isOn: Binding(
-                        get: { store.config.pauseMediaWhileDictating },
-                        set: { store.config.pauseMediaWhileDictating = $0 }
-                    ))
-                    caption("按一下播放/暂停键，说完再按回来。默认关：「有没有东西在响」这件事问不准——Discord、Slack 这类 App 整天占着音频输出，看上去就是在放。而这个键是全局的，落在系统认定的「正在播放」上，可能正是你网页里那个暂停着的视频，于是它开始播。需要辅助功能权限。")
+                    Picker("说话时，正在响的声音", selection: Binding(
+                        get: {
+                            store.config.silenceOutputWhileDictating ? 1
+                                : (store.config.pauseMediaWhileDictating ? 2 : 0)
+                        },
+                        set: {
+                            store.config.silenceOutputWhileDictating = $0 == 1
+                            store.config.pauseMediaWhileDictating = $0 == 2
+                        }
+                    )) {
+                        Text("不管").tag(0)
+                        Text("静音").tag(1)
+                        Text("暂停").tag(2)
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(maxWidth: 320)
+                    caption("静音：把音量拧到 0，说完拧回来，不要权限（默认）。暂停：按一下播放/暂停键，可能误把暂停着的视频放起来，需要辅助功能权限。")
                     Toggle("开机自动启动", isOn: Binding(
                         get: { store.config.launchAtLogin },
                         set: { store.config.launchAtLogin = $0; LoginItem.set(enabled: $0) }
@@ -280,11 +278,6 @@ struct SettingsView: View {
                         set: { store.config.autoUpdate = $0 }
                     ))
                     caption("每 6 小时看一次 GitHub 上的最新版本，有新的就在后台下载、校验，等你没在说话时换上去（重启不到一秒，权限不会掉）。当前 \(AppInfo.version)。")
-                    Toggle("允许脚本用信号控制（kill -USR1）", isOn: Binding(
-                        get: { store.config.allowSignalControl },
-                        set: { store.config.allowSignalControl = $0 }
-                    ))
-                    caption("Raycast / Keyboard Maestro 那类工具用得上。默认关，因为开着等于把 Hearo 的麦克风授权借给机器上任何以你身份运行的进程 —— 包括你从没给过麦克风权限的那些。")
                     Toggle("在 Dock 里显示图标", isOn: Binding(
                         get: { store.config.showDockIcon },
                         set: { store.config.showDockIcon = $0; dockIcon(show: $0) }
@@ -307,9 +300,6 @@ struct SettingsView: View {
                             : "未授权，转写只会复制到剪贴板",
                         onFix: TextInjector.openAccessibilitySettings
                     )
-                    if !permissions.accessibility, CodeSignature.grantsDieOnRebuild {
-                        staleGrantNotice
-                    }
                 }
             }
             .padding(26)
@@ -318,6 +308,7 @@ struct SettingsView: View {
         .background(Color(nsColor: .windowBackgroundColor))
         .onAppear {
             permissions.refresh()
+            loginProblem = ChatGPTClient.loginProblem()
             hotkeyStatus = HotkeyManager.shared.isRegistered ? "" : "这个组合键被占用了，换一个"
         }
         // Re-registering once the grant lands is what turns an fn hotkey live. It hangs off the
@@ -327,51 +318,6 @@ struct SettingsView: View {
             guard trusted, HotkeyManager.shared.needsPermission else { return }
             HotkeyManager.shared.register(hold: store.config.holdHotkeys, toggle: store.config.toggleHotkeys)
             hotkeyStatus = HotkeyManager.shared.isRegistered ? "" : "这个组合键被占用了，换一个"
-        }
-    }
-
-    /// The failure that looks like a lie: System Settings shows Hearo ticked, the app insists it
-    /// has no permission, and both are telling the truth about different builds.
-    private var staleGrantNotice: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("系统设置里已经勾上了，但还是不行？")
-                .font(.system(size: 12, weight: .semibold))
-            Text("""
-            那就是这个了 —— 如果那一栏还没勾上，先用上面的「打开设置」勾上就行，下面这段不用管。
-
-            这个构建是 ad-hoc 签名的，它的授权绑定在代码哈希上。每跑一次 ./build.sh 哈希都会变，\
-            旧授权就作废了 —— 而路径和 bundle ID 没变，所以系统设置里那个勾还在，看着像是给过了。\
-            把那条记录整个删掉再加回来才有用，光是关掉再打开经常不管用。
-            """)
-            .font(Design.metaFont)
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-
-            HStack(spacing: 8) {
-                Text(CodeSignature.resetAccessibilityCommand)
-                    .font(.system(size: 11, design: .monospaced))
-                    .textSelection(.enabled)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 4)
-                    .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 5))
-                Button(copiedResetCommand ? "已复制" : "复制") {
-                    let pasteboard = NSPasteboard.general
-                    pasteboard.clearContents()
-                    pasteboard.setString(CodeSignature.resetAccessibilityCommand, forType: .string)
-                    copiedResetCommand = true
-                }
-                .controlSize(.small)
-            }
-            Text("跑完这条命令，再按一次热键 —— Hearo 会重新弹授权框。想一劳永逸，用 CODESIGN_IDENTITY 签名（见 README）。")
-                .font(Design.metaFont)
-                .foregroundStyle(.tertiary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(12)
-        .frame(maxWidth: 420, alignment: .leading)
-        .background(Design.warm.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
-        .overlay {
-            RoundedRectangle(cornerRadius: 8).strokeBorder(Design.warm.opacity(0.35), lineWidth: 1)
         }
     }
 
